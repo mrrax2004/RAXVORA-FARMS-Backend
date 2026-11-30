@@ -36,7 +36,7 @@ public final class PhaseThreeDtos {
             @NotBlank @Size(max=1000) String correctionReason) {}
     public record ProductionResponse(UUID uuid, UUID animalUuid, String animalTag, String animalName,
             LocalDate productionDate, MilkingSession session, BigDecimal quantity, String recordedBy,
-            String notes, Instant createdAt, Instant updatedAt) {}
+            String notes, Instant createdAt, Instant updatedAt, String transactionNumber) {}
     public record ProductionAuditResponse(UUID uuid, BigDecimal previousQuantity, BigDecimal newQuantity,
             String correctionReason, String editedBy, Instant createdAt) {}
     public record DailyProduction(LocalDate date, BigDecimal morning, BigDecimal afternoon, BigDecimal evening, BigDecimal total) {}
@@ -46,10 +46,12 @@ public final class PhaseThreeDtos {
             String qualityStatus, String storageLocation, String recordedBy, Instant createdAt) {}
     public record StockAdjustment(@NotNull @Positive @Digits(integer=8, fraction=2) BigDecimal quantity,
             @NotBlank @Size(max=500) String note) {}
-    public record StockResponse(BigDecimal availableQuantity) {}
+    public record StockResponse(BigDecimal availableQuantity, String transactionNumber) {
+        public StockResponse(BigDecimal availableQuantity) { this(availableQuantity, null); }
+    }
     public record StockTransactionResponse(UUID uuid, MilkStockTransactionType type, BigDecimal quantityChange,
             UUID collectionUuid, UUID productionUuid, UUID saleUuid, UUID deliveryUuid, UUID supplyUuid,
-            String referenceNote, String recordedBy, Instant createdAt) {}
+            String referenceNote, String recordedBy, Instant createdAt, String transactionNumber) {}
 
     public record CustomerRequest(@NotBlank @Size(max=160) String name, @Size(max=40) String mobileNumber,
             @Size(max=1000) String address, @NotNull CustomerType type, @NotNull LocalDate startDate,
@@ -71,25 +73,18 @@ public final class PhaseThreeDtos {
     public record DefaultMilkRateRequest(@NotNull @PositiveOrZero @Digits(integer=8, fraction=2) BigDecimal ratePerLitre) {}
     public record DefaultMilkRateResponse(BigDecimal ratePerLitre) {}
 
-    public record SaleRequest(@NotBlank @Size(max=60) String invoiceNumber, @NotNull UUID customerUuid,
+    public record SaleRequest(@NotNull UUID customerUuid,
             @NotNull LocalDate saleDate, @NotNull @Positive @Digits(integer=8, fraction=2) BigDecimal quantity,
             @PositiveOrZero @Digits(integer=8, fraction=2) BigDecimal unitPrice,
             @NotNull @PositiveOrZero @Digits(integer=8, fraction=2) BigDecimal discount,
             @NotNull PaymentMethod paymentMethod, @PositiveOrZero @Digits(integer=10, fraction=2) BigDecimal initialPayment,
             @Size(max=1500) String notes, @PositiveOrZero @Digits(integer=8, fraction=2) BigDecimal overrideRate,
-            @Size(max=1000) String overrideReason, java.time.LocalTime saleTime) {
-        public SaleRequest(String invoiceNumber, UUID customerUuid, LocalDate saleDate, BigDecimal quantity,
-                BigDecimal unitPrice, BigDecimal discount, PaymentMethod paymentMethod, BigDecimal initialPayment,
-                String notes, BigDecimal overrideRate, String overrideReason) {
-            this(invoiceNumber, customerUuid, saleDate, quantity, unitPrice, discount, paymentMethod,
-                    initialPayment, notes, overrideRate, overrideReason, null);
-        }
-    }
+            @Size(max=1000) String overrideReason, java.time.LocalTime saleTime) {}
     public record SaleResponse(UUID uuid, String invoiceNumber, UUID customerUuid, String customerName,
             LocalDate saleDate, java.time.LocalTime saleTime, BigDecimal quantity, BigDecimal unitPrice, BigDecimal discount, BigDecimal totalAmount,
             BigDecimal paidAmount, BigDecimal outstandingBalance, PaymentStatus paymentStatus, PaymentMethod paymentMethod,
             String notes, Instant createdAt, BigDecimal originalUnitPrice, String rateOverrideReason,
-            String rateOverrideBy) {}
+            String rateOverrideBy, String transactionNumber) {}
 
     public record SubscriptionRequest(@NotNull UUID customerUuid, @NotNull @Positive @Digits(integer=8, fraction=2) BigDecimal dailyQuantity,
             @NotNull MilkingSession session, @NotNull LocalDate startDate, LocalDate endDate,
@@ -104,13 +99,14 @@ public final class PhaseThreeDtos {
             @Size(max=500) String notes) {}
     public record DeliveryResponse(UUID uuid, UUID subscriptionUuid, UUID customerUuid, String customerName,
             LocalDate deliveryDate, BigDecimal scheduledQuantity, BigDecimal deliveredQuantity,
-            MilkDeliveryStatus status, String notes, BigDecimal unitPrice, BigDecimal totalAmount) {}
+            MilkDeliveryStatus status, String notes, BigDecimal unitPrice, BigDecimal totalAmount,
+            String transactionNumber) {}
     public record PaymentRequest(@NotNull UUID customerUuid, UUID saleUuid, @NotNull LocalDate paymentDate,
             @NotNull @Positive @Digits(integer=10, fraction=2) BigDecimal amount, @NotNull PaymentMethod method,
             @Size(max=160) String transactionReference, @Size(max=1000) String notes, UUID billUuid) {}
     public record PaymentResponse(UUID uuid, UUID customerUuid, String customerName, UUID saleUuid,
             String invoiceNumber, LocalDate paymentDate, BigDecimal amount, PaymentMethod method,
-            String transactionReference, String receivedBy, Instant createdAt, UUID billUuid) {}
+            String transactionReference, String receivedBy, Instant createdAt, UUID billUuid, String transactionNumber) {}
     public record BillAdjustmentRequest(@NotNull @Digits(integer=10, fraction=2) BigDecimal amount,
             @NotBlank @Size(max=500) String reason) {}
     public record BillAdjustmentResponse(UUID uuid, BigDecimal amount, String reason,

@@ -11,9 +11,11 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 
 @Entity
-@Table(name = "milk_stock_transactions")
+@Table(name = "milk_stock_transactions", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
+        name = "uq_milk_stock_transaction_number", columnNames = {"farm_uuid", "transaction_number"}))
 public class MilkStockTransaction extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "farm_uuid", nullable = false) private Farm farm;
+    @Column(name = "transaction_number", length = 32) private String transactionNumber;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 24) private MilkStockTransactionType type;
     @Column(name = "quantity_change", nullable = false, precision = 12, scale = 2) private BigDecimal quantityChange;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "collection_uuid") private MilkCollection collection;
@@ -24,6 +26,7 @@ public class MilkStockTransaction extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "recorded_by_uuid", nullable = false) private AppUser recordedBy;
     @Column(name = "reference_note", length = 500) private String referenceNote;
     public Farm getFarm() { return farm; } public void setFarm(Farm v) { farm = v; }
+    public String getTransactionNumber() { return transactionNumber; } public void setTransactionNumber(String v) { transactionNumber = v; }
     public MilkStockTransactionType getType() { return type; } public void setType(MilkStockTransactionType v) { type = v; }
     public BigDecimal getQuantityChange() { return quantityChange; } public void setQuantityChange(BigDecimal v) { quantityChange = v; }
     public MilkCollection getCollection() { return collection; } public void setCollection(MilkCollection v) { collection = v; }

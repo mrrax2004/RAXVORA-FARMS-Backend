@@ -38,16 +38,18 @@ public class InventoryService {
     private final FarmRepository farms;
     private final AnimalRepository animals;
     private final CurrentUserService currentUser;
+    private final TransactionNumberService transactionNumbers;
     private final Clock clock;
 
     public InventoryService(SupplierRepository suppliers, InventoryItemRepository items, FeedPurchaseRepository purchases,
             SupplierPaymentRepository supplierPayments, InventoryTransactionRepository transactions,
             FeedConsumptionRepository consumptions, FeedConsumptionAuditRepository consumptionAudits,
             FeedRationRepository rations, FarmRepository farms, AnimalRepository animals,
-            CurrentUserService currentUser, Clock clock) {
+            CurrentUserService currentUser, TransactionNumberService transactionNumbers, Clock clock) {
         this.suppliers=suppliers; this.items=items; this.purchases=purchases; this.supplierPayments=supplierPayments;
         this.transactions=transactions; this.consumptions=consumptions; this.consumptionAudits=consumptionAudits;
-        this.rations=rations; this.farms=farms; this.animals=animals; this.currentUser=currentUser; this.clock=clock;
+        this.rations=rations; this.farms=farms; this.animals=animals; this.currentUser=currentUser;
+        this.transactionNumbers=transactionNumbers; this.clock=clock;
     }
 
     @Transactional(readOnly=true)
@@ -247,8 +249,8 @@ public class InventoryService {
         BigDecimal change=increase?qty:qty.negate();
         if(!increase) requireStock(item,qty);
         item.setCurrentStock(quantity(item.getCurrentStock().add(change))); items.save(item);
-        recordTransaction(farm,item,type,change,money(item.getPurchasePrice()),today(),null,null,request.reason().trim());
-        return itemResponse(item);
+        String transactionNumber=recordTransaction(farm,item,type,change,money(item.getPurchasePrice()),today(),null,null,request.reason().trim());
+        return itemResponse(item,transactionNumber);
     }
     @Transactional(readOnly=true)
     public Page<InventoryDtos.InventoryTransactionResponse> transactions(int page,int size) {
@@ -421,12 +423,15 @@ public class InventoryService {
                 supplier.getNotes(),supplier.getStatus(),money(total),money(paid),money(total.subtract(paid)));
     }
     private InventoryDtos.ItemResponse itemResponse(InventoryItem item) {
+        return itemResponse(item,null);
+    }
+    private InventoryDtos.ItemResponse itemResponse(InventoryItem item,String transactionNumber) {
         return new InventoryDtos.ItemResponse(item.getUuid(),item.getName(),item.getType(),item.getCategory(),item.getUnit(),
                 money(item.getPurchasePrice()),quantity(item.getCurrentStock()),quantity(item.getMinimumStock()),
                 item.getSupplier()==null?null:item.getSupplier().getUuid(),item.getSupplier()==null?null:item.getSupplier().getName(),
                 item.getBatchNumber(),item.getExpiryDate(),item.getNotes(),item.getStatus(),
                 item.getCurrentStock().compareTo(item.getMinimumStock())<=0,
-                item.getExpiryDate()!=null&&item.getExpiryDate().isBefore(today()));
+                item.getExpiryDate()!=null&&item.getExpiryDate().isBefore(today()),transactionNumber);
     }
     private InventoryDtos.PurchaseResponse purchaseResponse(FeedPurchase p) {
         return new InventoryDtos.PurchaseResponse(p.getUuid(),p.getSupplier().getUuid(),p.getSupplier().getName(),
@@ -463,7 +468,7 @@ public class InventoryService {
         return new InventoryDtos.InventoryTransactionResponse(row.getUuid(),row.getItem().getUuid(),row.getItem().getName(),
                 row.getType(),row.getQuantityChange(),row.getItem().getUnit(),row.getUnitCost(),row.getTransactionDate(),
                 row.getAnimal()==null?null:row.getAnimal().getUuid(),row.getAnimal()==null?null:row.getAnimal().getTagNumber(),
-                row.getReferenceUuid(),row.getReason(),row.getRecordedBy().getFullName(),row.getCreatedAt());
+                row.getReferenceUuid(),row.getReason(),row.getRecordedBy().getFullName(),row.getCreatedAt(),row.getTransactionNumber());
     }
     private InventoryDtos.AlertResponse alert(InventoryItem item,String type) {
         return new InventoryDtos.AlertResponse(item.getUuid(),item.getName(),item.getType(),item.getCurrentStock(),
@@ -498,12 +503,17 @@ public class InventoryService {
         payment.setPaymentDate(date); payment.setAmount(money(amount)); payment.setPaymentMethod(method);
         payment.setReferenceNumber(reference); payment.setRecordedBy(currentUser.get()); supplierPayments.save(payment);
     }
-    private void recordTransaction(Farm farm,InventoryItem item,InventoryTransactionType type,BigDecimal change,
+    private String recordTransaction(Farm farm,InventoryItem item,InventoryTransactionType type,BigDecimal change,
             BigDecimal unitCost,LocalDate date,UUID reference,Animal animal,String reason) {
         InventoryTransaction tx=new InventoryTransaction(); tx.setFarm(farm); tx.setItem(item); tx.setType(type);
+        if(List.of(InventoryTransactionType.CONSUMPTION_REVERSAL,InventoryTransactionType.CORRECTION_IN,
+                InventoryTransactionType.CORRECTION_OUT,InventoryTransactionType.WASTAGE,
+                InventoryTransactionType.DISCREPANCY).contains(type))
+            tx.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.ADJ, date));
         tx.setQuantityChange(quantity(change)); tx.setUnitCost(money(unitCost)); tx.setTransactionDate(date);
         tx.setReferenceUuid(reference); tx.setAnimal(animal); tx.setReason(clean(reason)); tx.setRecordedBy(currentUser.get());
         transactions.save(tx);
+        return tx.getTransactionNumber();
     }
     private void requireStock(InventoryItem item,BigDecimal requested) {
         if(item.getCurrentStock().compareTo(requested)<0)

@@ -10,11 +10,14 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "buyer_payments")
+@Table(name = "buyer_payments", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
+        name = "uq_buyer_payment_transaction_number", columnNames = {"farm_uuid", "transaction_number"}))
 public class AavinPayment extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "farm_uuid", nullable = false)
     private Farm farm;
+    @Column(name = "transaction_number", length = 32)
+    private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "settlement_uuid", nullable = false)
     private AavinSettlement settlement;
@@ -32,6 +35,8 @@ public class AavinPayment extends BaseEntity {
 
     public Farm getFarm() { return farm; }
     public void setFarm(Farm value) { farm = value; }
+    public String getTransactionNumber() { return transactionNumber; }
+    public void setTransactionNumber(String value) { transactionNumber = value; }
     public AavinSettlement getSettlement() { return settlement; }
     public void setSettlement(AavinSettlement value) { settlement = value; }
     public LocalDate getPaymentDate() { return paymentDate; }

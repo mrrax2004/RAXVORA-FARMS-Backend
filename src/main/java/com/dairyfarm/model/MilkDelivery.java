@@ -14,11 +14,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "milk_deliveries", uniqueConstraints = @UniqueConstraint(name = "uq_delivery_subscription_date",
-        columnNames = {"subscription_uuid", "delivery_date"}), indexes = @Index(name = "idx_delivery_farm_date",
+@Table(name = "milk_deliveries", uniqueConstraints = {
+        @UniqueConstraint(name = "uq_delivery_subscription_date", columnNames = {"subscription_uuid", "delivery_date"}),
+        @UniqueConstraint(name = "uq_delivery_transaction_number", columnNames = {"farm_uuid", "transaction_number"})}, indexes = @Index(name = "idx_delivery_farm_date",
         columnList = "farm_uuid,delivery_date,status"))
 public class MilkDelivery extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "farm_uuid", nullable = false) private Farm farm;
+    @Column(name = "transaction_number", length = 32) private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "subscription_uuid", nullable = false) private MilkSubscription subscription;
     @Column(name = "delivery_date", nullable = false) private LocalDate deliveryDate;
     @Column(name = "scheduled_quantity", nullable = false, precision = 10, scale = 2) private BigDecimal scheduledQuantity;
@@ -30,6 +32,7 @@ public class MilkDelivery extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "delivered_by_uuid") private AppUser deliveredBy;
     @Column(length = 500) private String notes;
     public Farm getFarm() { return farm; } public void setFarm(Farm v) { farm = v; }
+    public String getTransactionNumber() { return transactionNumber; } public void setTransactionNumber(String v) { transactionNumber = v; }
     public MilkSubscription getSubscription() { return subscription; } public void setSubscription(MilkSubscription v) { subscription = v; }
     public LocalDate getDeliveryDate() { return deliveryDate; } public void setDeliveryDate(LocalDate v) { deliveryDate = v; }
     public BigDecimal getScheduledQuantity() { return scheduledQuantity; } public void setScheduledQuantity(BigDecimal v) { scheduledQuantity = v; }

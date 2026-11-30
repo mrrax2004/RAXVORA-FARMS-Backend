@@ -20,7 +20,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest;
+
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -80,9 +81,12 @@ class MobileSyncApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body(request)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("CREATED")).andReturn());
         String serverUuid = first.get("results").get(0).get("serverRecordUuid").asText();
+        String productionNumber = first.get("results").get(0).get("transactionNumber").asText();
+        org.junit.jupiter.api.Assertions.assertTrue(productionNumber.matches("MPR-\\d{4}-\\d{6}"));
         JsonNode replay = json(mvc.perform(post("/api/mobile/sync").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(request)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("DUPLICATE")).andReturn());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("DUPLICATE"))
+                .andExpect(jsonPath("$.results[0].transactionNumber").value(productionNumber)).andReturn());
         org.junit.jupiter.api.Assertions.assertEquals(serverUuid, replay.get("results").get(0).get("serverRecordUuid").asText());
         mvc.perform(post("/api/mobile/sync").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("deviceUuid", deviceUuid, "records", List.of(
@@ -135,14 +139,21 @@ class MobileSyncApiTest {
         Map<String, Object> saleRequest = Map.of("deviceUuid", deviceUuid, "records", List.of(sale));
         JsonNode syncedSale = json(mvc.perform(post("/api/mobile/sync").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(saleRequest)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("CREATED")).andReturn());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("CREATED"))
+                .andExpect(jsonPath("$.results[0].transactionNumber").value(org.hamcrest.Matchers.matchesPattern("SAL-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.results[0].invoiceNumber").value(org.hamcrest.Matchers.matchesPattern("INV-\\d{4}-\\d{6}"))).andReturn());
+        String saleNumber = syncedSale.get("results").get(0).get("transactionNumber").asText();
+        String invoiceNumber = syncedSale.get("results").get(0).get("invoiceNumber").asText();
+        org.junit.jupiter.api.Assertions.assertNotEquals("MOB-" + saleUuid, invoiceNumber);
         MobileSyncRecord savedSaleEstimate=syncRecords.findByFarm_UuidAndDeviceUuidAndClientRecordUuid(
                 UUID.fromString(login.get("user").get("farmUuid").asText()),UUID.fromString(deviceUuid),UUID.fromString(saleUuid)).orElseThrow();
         org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("48.00"),savedSaleEstimate.getClientEstimatedRate());
         org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("240.00"),savedSaleEstimate.getClientEstimatedAmount());
         mvc.perform(post("/api/mobile/sync").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(saleRequest)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("DUPLICATE"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("DUPLICATE"))
+                .andExpect(jsonPath("$.results[0].transactionNumber").value(saleNumber))
+                .andExpect(jsonPath("$.results[0].invoiceNumber").value(invoiceNumber));
         mvc.perform(get("/api/milk/sales").header("Authorization", auth).param("from", today.toString())
                         .param("to", today.toString()).param("customerUuid", customer.get("uuid").asText()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
@@ -206,7 +217,7 @@ class MobileSyncApiTest {
                         .param("from", today.toString()).param("to", today.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].rejectedQuantity").value(0.5))
-                .andExpect(jsonPath("$.content[0].status").value("PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.content[0].status").value("VERIFIED"))
                 .andExpect(jsonPath("$.content[0].matchedRate").value(32.89))
                 .andExpect(jsonPath("$.content[0].estimatedValue").value(164.45));
         String supplyServerUuid=syncedSupply.get("results").get(0).get("serverRecordUuid").asText();

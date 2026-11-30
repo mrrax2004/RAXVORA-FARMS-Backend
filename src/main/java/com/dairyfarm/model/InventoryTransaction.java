@@ -13,11 +13,14 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
-@Table(name = "farm_inventory_transactions")
+@Table(name = "farm_inventory_transactions", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
+        name = "uq_inventory_transaction_number", columnNames = {"farm_uuid", "transaction_number"}))
 public class InventoryTransaction extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "farm_uuid", nullable = false)
     private Farm farm;
+    @Column(name = "transaction_number", length = 32)
+    private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "inventory_item_uuid", nullable = false)
     private InventoryItem item;
@@ -42,6 +45,8 @@ public class InventoryTransaction extends BaseEntity {
     private AppUser recordedBy;
     public Farm getFarm() { return farm; }
     public void setFarm(Farm value) { farm = value; }
+    public String getTransactionNumber() { return transactionNumber; }
+    public void setTransactionNumber(String value) { transactionNumber = value; }
     public InventoryItem getItem() { return item; }
     public void setItem(InventoryItem value) { item = value; }
     public InventoryTransactionType getType() { return type; }

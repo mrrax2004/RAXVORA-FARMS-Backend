@@ -28,7 +28,7 @@ public final class FinanceDtos {
             @NotBlank @Size(max=200) String description, @Size(max=1000) String notes) {}
     public record TransactionResponse(UUID uuid, UUID accountUuid, String accountName, FinanceType type,
             FinanceCategory category, LocalDate date, BigDecimal amount, String description, String notes,
-            String source, Instant createdAt) {}
+            String source, Instant createdAt, String transactionNumber) {}
     public record RecurringRequest(@NotBlank @Size(max=160) String name, @NotNull UUID accountUuid,
             @NotNull FinanceType type, @NotNull FinanceCategory category, @NotNull FinanceFrequency frequency,
             @NotNull @Positive @Digits(integer=12,fraction=2) BigDecimal amount,

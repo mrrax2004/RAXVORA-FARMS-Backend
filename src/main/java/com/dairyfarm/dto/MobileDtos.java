@@ -23,7 +23,7 @@ public final class MobileDtos {
     public record SyncItem(@NotNull UUID clientRecordUuid, @NotNull MobileSyncType type,
             @NotNull LocalDate date, UUID animalUuid, UUID itemUuid, MilkingSession session,
             @Positive @Digits(integer=11,fraction=3) BigDecimal quantity, RationTargetGroup targetGroup,
-            @Size(max=1500) String notes, UUID createdByUuid, UUID customerUuid, String invoiceNumber,
+            @Size(max=1500) String notes, UUID createdByUuid, UUID customerUuid,
             String saleTime, PaymentMethod paymentMethod,
             @PositiveOrZero @Digits(integer=10,fraction=2) BigDecimal amountReceived,
             @Size(max=160) String transactionReference,
@@ -38,8 +38,10 @@ public final class MobileDtos {
             @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal buyerSnf,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal acceptedQuantity,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal rejectedQuantity,
-            @Size(max=1000) String rejectionReason) {}
-    public record SyncResult(UUID clientRecordUuid, UUID serverRecordUuid, String status, String message) {}
+            @Size(max=1000) String rejectionReason,
+            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal companyRate) {}
+    public record SyncResult(UUID clientRecordUuid, UUID serverRecordUuid, String status, String message,
+            String transactionNumber, String invoiceNumber) {}
     public record SyncResponse(List<SyncResult> results) {}
     public record MobileAnimal(UUID uuid, String tagNumber, String name, String type, boolean lactating) {}
     public record MobileCustomer(UUID uuid, String name, String mobileNumber, String status, BigDecimal milkRate, String rateSource,

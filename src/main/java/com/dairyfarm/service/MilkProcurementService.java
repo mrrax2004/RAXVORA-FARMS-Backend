@@ -40,6 +40,7 @@ public class MilkProcurementService {
     private final FarmRepository farms;
     private final CurrentUserService currentUser;
     private final MilkStockService milkStock;
+    private final TransactionNumberService transactionNumbers;
     private final Clock clock;
 
     public MilkProcurementService(MilkBuyerRepository buyers, AavinRateChartRepository charts, AavinRateChartAuditRepository chartAudits,
@@ -49,13 +50,13 @@ public class MilkProcurementService {
             AavinPaymentRepository payments, AavinAdjustmentRepository adjustments,
             MilkCollectionCentreRepository centres, BuyerPricingConfigurationRepository buyerPricing,
             BuyerPaymentScheduleRepository paymentSchedules, FarmRepository farms,
-            CurrentUserService currentUser, MilkStockService milkStock, Clock clock) {
+            CurrentUserService currentUser, MilkStockService milkStock, TransactionNumberService transactionNumbers, Clock clock) {
         this.buyers=buyers; this.charts=charts; this.chartAudits=chartAudits; this.slabs=slabs; this.supplies=supplies; this.tests=tests;
         this.audits=audits; this.settlements=settlements; this.settlementItems=settlementItems;
         this.payments=payments; this.adjustments=adjustments; this.farms=farms;
         this.centres=centres; this.buyerPricing=buyerPricing;
         this.paymentSchedules=paymentSchedules;
-        this.currentUser=currentUser; this.milkStock=milkStock; this.clock=clock;
+        this.currentUser=currentUser; this.milkStock=milkStock; this.transactionNumbers=transactionNumbers; this.clock=clock;
     }
 
     @Transactional(readOnly=true)
@@ -151,6 +152,7 @@ public class MilkProcurementService {
 
     @Transactional
     public MilkProcurementDtos.SupplyResponse createSupply(MilkProcurementDtos.SupplyRequest request) {
+        AppUser actor=currentUser.get();
         Farm farm=lockedFarm();
         MilkBuyer buyer=buyer(request.buyerUuid());
         if(buyer.getStatus()!=MilkBuyerStatus.ACTIVE) throw new ConflictException("Supplies cannot be added to an inactive buyer centre.");
@@ -171,26 +173,58 @@ public class MilkProcurementService {
         if(request.receiptNumber()!=null && !request.receiptNumber().isBlank()
                 && supplies.existsByFarm_UuidAndBuyer_UuidAndReceiptNumber(farm.getUuid(),buyer.getUuid(),request.receiptNumber().trim()))
             throw new ConflictException("This buyer receipt number has already been recorded.");
+        // Company Supply form uses: quantity, companyFat, companySnf, companyRate (aavinRate)
         BigDecimal companyFat = request.buyerFat() == null ? request.farmFat() : request.buyerFat();
         BigDecimal companySnf = request.buyerSnf() == null ? request.farmSnf() : request.buyerSnf();
+        BigDecimal companyRate = request.companyRate();
         RateMatch match=findRate(buyer,request.supplyDate(),companyFat,companySnf);
         AavinMilkSupply supply=new AavinMilkSupply(); supply.setFarm(farm); supply.setBuyer(buyer);
+        supply.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.CSP, request.supplyDate()));
         supply.setSupplyDate(request.supplyDate()); supply.setSession(request.session());
         supply.setQuantity(money(request.quantity())); supply.setReceiptNumber(clean(request.receiptNumber()));
         supply.setRejectedQuantity(money(rejected));
-        supply.setRejectionReason(clean(request.rejectionReason()));
-        supply.setNotes(request.notes()); supply.setRecordedBy(currentUser.get());
+        supply.setNotes(request.notes()); supply.setRecordedBy(actor);
         supply=supplies.save(supply);
         AavinMilkTest test=new AavinMilkTest(); test.setFarm(farm); test.setSupply(supply);
-        // Legacy farmFat/farmSnf fields are accepted as company-reported readings for old clients.
-        // New clients send buyerFat/buyerSnf; no on-farm quality test is recorded.
-        test.setFarmFat(null); test.setFarmSnf(null); test.setDensity(request.density());
+        test.setFarmFat(null); test.setFarmSnf(null); test.setDensity(null);
         test.setAavinFat(companyFat); test.setAavinSnf(companySnf);
-        test.setAcceptedQuantity(accepted==null?null:money(accepted));
-        test.setSampleReference(clean(request.sampleReference())); test.setRateChart(match.chart());
-        test.setRateSlab(match.slab()); test.setMatchedRate(match.rate());
-        test.setStatus(match.rate()==null?AavinVerificationStatus.RATE_UNAVAILABLE:AavinVerificationStatus.PENDING_VERIFICATION);
-        test.setVerifiedBy(currentUser.get()); tests.save(test);
+        // If company-reported rate is provided, store it as aavinRate
+        if(companyRate!=null) test.setAavinRate(money(companyRate));
+        test.setAcceptedQuantity(null);
+        test.setRateChart(match.chart()); test.setRateSlab(match.slab()); test.setMatchedRate(match.rate());
+        boolean adminCreating=currentUser.isAdmin(actor);
+        if(adminCreating) {
+            // Admin submissions are automatically VERIFIED; accepted quantity defaults to full quantity unless specified
+            BigDecimal adminAccepted=accepted!=null?money(accepted):money(request.quantity());
+            test.setAcceptedQuantity(adminAccepted);
+            BigDecimal effectiveRate=companyRate!=null?money(companyRate):match.rate();
+            test.setAavinRate(effectiveRate);
+            test.setStatus(AavinVerificationStatus.VERIFIED);
+            test.setVerificationNotes("Auto-verified on creation by administrator.");
+            test.setVerifiedBy(actor);
+            // Record stock movement immediately for admin-verified supplies
+            milkStock.record(farm, MilkStockTransactionType.COMPANY_SUPPLY_OUT,
+                    adminAccepted.negate(), null, null, null, null, supply,
+                    "Company supply auto-verified by administrator.");
+            // Audit trail for admin auto-verification
+            AavinSupplyAudit audit=new AavinSupplyAudit(); audit.setFarm(farm); audit.setSupply(supply);
+            audit.setChangedBy(actor); audit.setReason("Admin created and auto-verified.");
+            audit.setPreviousStatus("NEW"); audit.setNewStatus(AavinVerificationStatus.VERIFIED.name());
+            audit.setNewAavinFat(companyFat); audit.setNewAavinSnf(companySnf);
+            audit.setNewRate(effectiveRate); audit.setNewAcceptedQuantity(money(request.quantity()));
+            audits.save(audit);
+        } else {
+            // Non-admin submissions always enter PENDING_VERIFICATION for Admin review
+            test.setStatus(AavinVerificationStatus.PENDING_VERIFICATION);
+            test.setVerifiedBy(actor);
+            AavinSupplyAudit audit=new AavinSupplyAudit(); audit.setFarm(farm); audit.setSupply(supply);
+            audit.setChangedBy(actor); audit.setReason("Submitted for admin verification.");
+            audit.setPreviousStatus("NEW"); audit.setNewStatus(AavinVerificationStatus.PENDING_VERIFICATION.name());
+            audit.setNewAavinFat(companyFat); audit.setNewAavinSnf(companySnf);
+            audit.setNewRate(companyRate!=null?money(companyRate):match.rate());
+            audits.save(audit);
+        }
+        tests.save(test);
         return supplyResponse(supply,test);
     }
     @Transactional(readOnly=true)
@@ -208,7 +242,7 @@ public class MilkProcurementService {
     }
     @Transactional
     public MilkProcurementDtos.SupplyResponse verifySupply(UUID uuid,MilkProcurementDtos.SupplyVerificationRequest request) {
-        requireVerifier();
+        requireAdmin();
         Farm farm=lockedFarm();
         AavinMilkSupply supply=supplies.findByUuidAndFarm_Uuid(uuid,farm.getUuid())
                 .orElseThrow(()->new NotFoundException("Milk supply not found."));
@@ -222,10 +256,13 @@ public class MilkProcurementService {
                         request.receiptNumber().trim(),supply.getUuid()))
             throw new ConflictException("This receipt number is already assigned to another supply.");
         BigDecimal verifiedRate = request.aavinRate() == null
-                ? (request.status() == AavinVerificationStatus.VERIFIED ? effectiveEstimateRate(test) : null)
+                ? (request.status() == AavinVerificationStatus.VERIFIED ? effectiveEstimateRate(test) : test.getAavinRate())
                 : money(request.aavinRate());
+        BigDecimal acceptedQty = request.acceptedQuantity() != null
+                ? money(request.acceptedQuantity())
+                : (request.status() == AavinVerificationStatus.VERIFIED ? supply.getQuantity() : test.getAcceptedQuantity());
         if(request.status()==AavinVerificationStatus.VERIFIED
-                && (verifiedRate==null || request.acceptedQuantity()==null))
+                && (verifiedRate==null || acceptedQty==null))
             throw new IllegalArgumentException("Verification requires an accepted quantity and an applicable or reported rate.");
         if(request.status()==AavinVerificationStatus.RATE_UNAVAILABLE)
             throw new IllegalArgumentException("Rate-unavailable status is assigned automatically when no exact chart combination exists.");
@@ -234,13 +271,15 @@ public class MilkProcurementService {
         audit.setPreviousRate(test.getAavinRate()!=null?test.getAavinRate():effectiveEstimateRate(test));
         audit.setPreviousAavinFat(test.getAavinFat()); audit.setPreviousAavinSnf(test.getAavinSnf());
         audit.setPreviousAcceptedQuantity(test.getAcceptedQuantity()); audit.setPreviousStatus(test.getStatus().name());
-        if(request.aavinFat()!=null) test.setAavinFat(request.aavinFat());
-        if(request.aavinSnf()!=null) test.setAavinSnf(request.aavinSnf());
-        test.setAavinRate(verifiedRate);
-        test.setAcceptedQuantity(request.acceptedQuantity()==null?null:money(request.acceptedQuantity()));
+        if(request.status() != AavinVerificationStatus.DISPUTED) {
+            if(request.aavinFat()!=null) test.setAavinFat(request.aavinFat());
+            if(request.aavinSnf()!=null) test.setAavinSnf(request.aavinSnf());
+            test.setAavinRate(verifiedRate);
+            test.setAcceptedQuantity(acceptedQty);
+        }
         BigDecimal previousStockMovement = milkStock.supplyMovement(farm.getUuid(), supply.getUuid());
         BigDecimal targetStockMovement = request.status() == AavinVerificationStatus.VERIFIED
-                ? money(request.acceptedQuantity()).negate() : previousStockMovement;
+                ? acceptedQty.negate() : (request.status() == AavinVerificationStatus.DISPUTED ? ZERO : previousStockMovement);
         BigDecimal stockChange = targetStockMovement.subtract(previousStockMovement);
         if (stockChange.signum() != 0) {
             MilkStockTransactionType movementType = stockChange.signum() < 0
@@ -257,6 +296,50 @@ public class MilkProcurementService {
         audit.setNewRate(test.getAavinRate()!=null?test.getAavinRate():effectiveEstimateRate(test));
         audit.setNewAavinFat(test.getAavinFat()); audit.setNewAavinSnf(test.getAavinSnf());
         audit.setNewAcceptedQuantity(test.getAcceptedQuantity()); audit.setNewStatus(test.getStatus().name()); audits.save(audit);
+        return supplyResponse(supply,test);
+    }
+    @Transactional
+    public MilkProcurementDtos.SupplyResponse adminEditSupply(UUID uuid, MilkProcurementDtos.SupplyAdminEditRequest request) {
+        requireAdmin();
+        Farm farm=lockedFarm();
+        AavinMilkSupply supply=supplies.findByUuidAndFarm_Uuid(uuid,farm.getUuid())
+                .orElseThrow(()->new NotFoundException("Milk supply not found."));
+        if(supply.getSettlement()!=null)
+            throw new ConflictException("A supply included in a settlement cannot be changed.");
+        AavinMilkTest test=test(uuid);
+        if(request.quantity()==null||request.quantity().compareTo(ZERO)<=0)
+            throw new IllegalArgumentException("Quantity must be positive.");
+        // Preserve original submitted values in audit before editing
+        AavinSupplyAudit audit=new AavinSupplyAudit(); audit.setFarm(farm); audit.setSupply(supply);
+        audit.setChangedBy(currentUser.get()); audit.setReason("Admin edit: "+request.reason().trim());
+        audit.setPreviousRate(test.getAavinRate()!=null?test.getAavinRate():effectiveEstimateRate(test));
+        audit.setPreviousAavinFat(test.getAavinFat()); audit.setPreviousAavinSnf(test.getAavinSnf());
+        audit.setPreviousAcceptedQuantity(test.getAcceptedQuantity()); audit.setPreviousStatus(test.getStatus().name());
+        // Apply admin-edited values
+        supply.setQuantity(money(request.quantity())); supply.setRejectedQuantity(ZERO);
+        if(request.aavinFat()!=null) test.setAavinFat(request.aavinFat());
+        if(request.aavinSnf()!=null) test.setAavinSnf(request.aavinSnf());
+        BigDecimal editedRate=request.aavinRate()!=null?money(request.aavinRate()):effectiveEstimateRate(test);
+        test.setAavinRate(editedRate);
+        test.setAcceptedQuantity(money(request.quantity()));
+        // Record stock movement delta
+        BigDecimal previousStockMovement=milkStock.supplyMovement(farm.getUuid(),supply.getUuid());
+        BigDecimal targetStockMovement=money(request.quantity()).negate();
+        BigDecimal stockChange=targetStockMovement.subtract(previousStockMovement);
+        if(stockChange.signum()!=0 && editedRate!=null) {
+            MilkStockTransactionType movementType=stockChange.signum()<0
+                    ?(previousStockMovement.signum()==0?MilkStockTransactionType.COMPANY_SUPPLY_OUT:MilkStockTransactionType.REVERSAL_OUT)
+                    :(previousStockMovement.signum()==0?MilkStockTransactionType.RETURN_IN:MilkStockTransactionType.REVERSAL_IN);
+            milkStock.record(farm,movementType,stockChange,null,null,null,null,supply,"Admin edit & verify: "+request.reason().trim());
+        }
+        // After admin edit, automatically set status to VERIFIED
+        test.setStatus(AavinVerificationStatus.VERIFIED);
+        test.setVerificationNotes("Admin edit: "+request.reason().trim());
+        test.setVerifiedBy(currentUser.get());
+        tests.save(test); supplies.save(supply);
+        audit.setNewRate(editedRate); audit.setNewAavinFat(test.getAavinFat()); audit.setNewAavinSnf(test.getAavinSnf());
+        audit.setNewAcceptedQuantity(test.getAcceptedQuantity()); audit.setNewStatus(AavinVerificationStatus.VERIFIED.name());
+        audits.save(audit);
         return supplyResponse(supply,test);
     }
     @Transactional
@@ -281,6 +364,8 @@ public class MilkProcurementService {
         findSupply(uuid);
         return audits.findAllByFarm_UuidAndSupply_UuidOrderByCreatedAtDesc(farmUuid(),uuid).stream()
                 .map(a->new MilkProcurementDtos.SupplyAuditResponse(a.getUuid(),a.getReason(),a.getPreviousRate(),a.getNewRate(),
+                        a.getPreviousAavinFat(),a.getNewAavinFat(),a.getPreviousAavinSnf(),a.getNewAavinSnf(),
+                        a.getPreviousAcceptedQuantity(),a.getNewAcceptedQuantity(),
                         a.getPreviousStatus(),a.getNewStatus(),a.getChangedBy().getFullName(),a.getCreatedAt())).toList();
     }
 
@@ -357,6 +442,7 @@ public class MilkProcurementService {
         if(received.add(amount).compareTo(settlement.getNetPayable())>0)
             throw new ConflictException("Payment exceeds the settlement's remaining balance.");
         AavinPayment payment=new AavinPayment(); payment.setFarm(farm); payment.setSettlement(settlement);
+        payment.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, request.paymentDate()));
         payment.setPaymentDate(request.paymentDate()); payment.setAmount(amount);
         payment.setPaymentReference(clean(request.paymentReference())); payment.setNotes(request.notes());
         payment.setRecordedBy(currentUser.get()); payments.save(payment); recomputeSettlement(settlement);
@@ -549,7 +635,8 @@ public class MilkProcurementService {
         List<MilkProcurementDtos.PaymentResponse> paymentRows=payments
                 .findAllByFarm_UuidAndSettlement_UuidOrderByPaymentDateAscCreatedAtAsc(farm,s.getUuid()).stream()
                 .map(p->new MilkProcurementDtos.PaymentResponse(p.getUuid(),p.getPaymentDate(),p.getAmount(),
-                        p.getPaymentReference(),p.getNotes(),p.getRecordedBy().getFullName(),p.getCreatedAt())).toList();
+                        p.getPaymentReference(),p.getNotes(),p.getRecordedBy().getFullName(),p.getCreatedAt(),
+                        p.getTransactionNumber())).toList();
         List<MilkProcurementDtos.AdjustmentResponse> adjustmentRows=adjustments.findAllByFarm_UuidAndSettlement_Uuid(farm,s.getUuid()).stream()
                 .map(a->new MilkProcurementDtos.AdjustmentResponse(a.getUuid(),a.getType(),a.getAmount(),a.getDescription(),
                         a.getRecordedBy().getFullName(),a.getCreatedAt())).toList();
@@ -566,6 +653,8 @@ public class MilkProcurementService {
         boolean estimate=t.getStatus()!=AavinVerificationStatus.VERIFIED||appliedRate==null||t.getAcceptedQuantity()==null;
         BigDecimal estimated=estimateRate==null?null:money(s.getQuantity().multiply(estimateRate));
         BigDecimal finalValue=estimate?null:money(t.getAcceptedQuantity().multiply(appliedRate));
+        String submittedBy=s.getRecordedBy()!=null?s.getRecordedBy().getFullName():null;
+        String verifiedByName=t.getVerifiedBy()!=null?t.getVerifiedBy().getFullName():null;
         return new MilkProcurementDtos.SupplyResponse(s.getUuid(),s.getBuyer().getUuid(),s.getBuyer().getCompanyName(),
                 s.getBuyer().getCentreName(),s.getSupplyDate(),s.getSession(),s.getQuantity(),t.getFarmFat(),t.getFarmSnf(),
                 t.getDensity(),t.getSampleReference(),s.getReceiptNumber(),t.getAavinFat(),t.getAavinSnf(),
@@ -573,7 +662,8 @@ public class MilkProcurementService {
                 s.getRejectedQuantity(),s.getRejectionReason(),
                 t.getMatchedRate(),t.getManualRate(),t.getAavinRate(),estimateRate,estimated,finalValue,estimate,
                 t.getRateChart()==null?null:t.getRateChart().getUuid(),t.getRateChart()==null?null:t.getRateChart().getName(),
-                t.getStatus(),s.getNotes(),t.getVerificationNotes(),s.getSettlement()==null?null:s.getSettlement().getUuid(),s.getCreatedAt());
+                t.getStatus(),s.getNotes(),t.getVerificationNotes(),s.getSettlement()==null?null:s.getSettlement().getUuid(),
+                s.getCreatedAt(),s.getTransactionNumber(),submittedBy,verifiedByName);
     }
     private MilkProcurementDtos.RateChartResponse chartResponse(AavinRateChart chart) {
         return new MilkProcurementDtos.RateChartResponse(chart.getUuid(),chart.getBuyer().getUuid(),chart.getBuyer().getCentreName(),

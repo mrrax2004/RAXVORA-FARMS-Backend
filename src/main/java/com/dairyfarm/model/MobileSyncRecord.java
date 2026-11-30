@@ -33,6 +33,10 @@ public class MobileSyncRecord extends BaseEntity {
     private MobileSyncType type;
     @Column(name = "server_record_uuid", nullable = false)
     private UUID serverRecordUuid;
+    @Column(name = "transaction_number", length = 32)
+    private String transactionNumber;
+    @Column(name = "invoice_number", length = 60)
+    private String invoiceNumber;
     @Column(name = "client_estimated_rate", precision = 10, scale = 2)
     private BigDecimal clientEstimatedRate;
     @Column(name = "client_estimated_amount", precision = 12, scale = 2)
@@ -53,6 +57,10 @@ public class MobileSyncRecord extends BaseEntity {
     public void setType(MobileSyncType value) { type = value; }
     public UUID getServerRecordUuid() { return serverRecordUuid; }
     public void setServerRecordUuid(UUID value) { serverRecordUuid = value; }
+    public String getTransactionNumber() { return transactionNumber; }
+    public void setTransactionNumber(String value) { transactionNumber = value; }
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { invoiceNumber = value; }
     public BigDecimal getClientEstimatedRate() { return clientEstimatedRate; }
     public void setClientEstimatedRate(BigDecimal value) { clientEstimatedRate = value; }
     public BigDecimal getClientEstimatedAmount() { return clientEstimatedAmount; }

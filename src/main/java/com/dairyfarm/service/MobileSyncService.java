@@ -146,57 +146,61 @@ public class MobileSyncService {
                 if(!saved.getPayloadHash().equals(hash))
                     throw new ConflictException("A client record UUID cannot be reused with changed content.");
                 results.add(new MobileDtos.SyncResult(item.clientRecordUuid(),saved.getServerRecordUuid(),
-                        "DUPLICATE","Already synchronized."));
+                        "DUPLICATE","Already synchronized.",saved.getTransactionNumber(),saved.getInvoiceNumber()));
                 continue;
             }
-            UUID serverUuid=process(item);
+            ProcessedRecord processed=process(item);
             MobileSyncRecord saved=new MobileSyncRecord(); saved.setFarm(farm); saved.setDeviceUuid(request.deviceUuid());
             saved.setClientRecordUuid(item.clientRecordUuid()); saved.setPayloadHash(hash); saved.setType(item.type());
-            saved.setServerRecordUuid(serverUuid); saved.setSyncedBy(currentUser.get());
+            saved.setServerRecordUuid(processed.serverRecordUuid()); saved.setTransactionNumber(processed.transactionNumber());
+            saved.setInvoiceNumber(processed.invoiceNumber()); saved.setSyncedBy(currentUser.get());
             saved.setClientEstimatedRate(item.clientEstimatedRate());
             saved.setClientEstimatedAmount(item.clientEstimatedAmount());
             syncRecords.save(saved);
-            results.add(new MobileDtos.SyncResult(item.clientRecordUuid(),serverUuid,"CREATED","Synchronized."));
+            results.add(new MobileDtos.SyncResult(item.clientRecordUuid(),processed.serverRecordUuid(),
+                    "CREATED","Synchronized.",processed.transactionNumber(),processed.invoiceNumber()));
         }
         return new MobileDtos.SyncResponse(results);
     }
 
-    private UUID process(MobileDtos.SyncItem item) {
+    private ProcessedRecord process(MobileDtos.SyncItem item) {
         if(item.date().isAfter(LocalDate.now(clock)))
             throw new IllegalArgumentException("Offline record date cannot be in the future.");
         if(item.type()==MobileSyncType.MILK_PRODUCTION) {
             if(item.animalUuid()==null||item.session()==null||item.itemUuid()!=null||item.targetGroup()!=null)
                 throw new IllegalArgumentException("Milk production requires an animal and milking session only.");
             if(item.quantity()==null) throw new IllegalArgumentException("Milk quantity is required.");
-            return milk.recordProduction(new PhaseThreeDtos.ProductionRequest(item.animalUuid(),item.date(),
-                    item.session(),item.quantity(),item.notes())).uuid();
+            PhaseThreeDtos.ProductionResponse production=milk.recordProduction(new PhaseThreeDtos.ProductionRequest(
+                    item.animalUuid(),item.date(),item.session(),item.quantity(),item.notes()));
+            return new ProcessedRecord(production.uuid(),production.transactionNumber(),null);
         }
         if(item.type()==MobileSyncType.FEED_CONSUMPTION) {
             if(item.itemUuid()==null||item.session()!=null||item.quantity()==null
                     ||((item.animalUuid()==null)==(item.targetGroup()==null)))
                 throw new IllegalArgumentException("Feed consumption requires an item and exactly one animal or group.");
-            return inventory.consume(new InventoryDtos.ConsumptionRequest(item.itemUuid(),item.animalUuid(),
+            UUID uuid=inventory.consume(new InventoryDtos.ConsumptionRequest(item.itemUuid(),item.animalUuid(),
                     item.targetGroup(),item.date(),item.quantity(),item.notes())).uuid();
+            return new ProcessedRecord(uuid,null,null);
         }
         if(item.type()==MobileSyncType.MILK_SALE) {
             if(item.customerUuid()==null||item.paymentMethod()==null||item.animalUuid()!=null||item.itemUuid()!=null
                     ||item.targetGroup()!=null||item.session()!=null)
                 throw new IllegalArgumentException("A mobile sale requires a customer and payment method only.");
-            String invoice=item.invoiceNumber()==null||item.invoiceNumber().isBlank()
-                    ?"MOB-"+item.clientRecordUuid():item.invoiceNumber().trim();
             LocalTime saleTime=item.saleTime()==null||item.saleTime().isBlank()?null:LocalTime.parse(item.saleTime());
             BigDecimal amountReceived=item.amountReceived()==null?BigDecimal.ZERO:item.amountReceived();
-            return milk.createSale(new PhaseThreeDtos.SaleRequest(invoice,item.customerUuid(),item.date(),
+            PhaseThreeDtos.SaleResponse sale=milk.createSale(new PhaseThreeDtos.SaleRequest(item.customerUuid(),item.date(),
                     item.quantity(),null,BigDecimal.ZERO,item.paymentMethod(),amountReceived,item.notes(),
-                    null,null,saleTime)).uuid();
+                    null,null,saleTime));
+            return new ProcessedRecord(sale.uuid(),sale.transactionNumber(),sale.invoiceNumber());
         }
         if(item.type()==MobileSyncType.MILK_PAYMENT) {
             if(item.customerUuid()==null||item.paymentMethod()==null||item.amountReceived()==null
                     ||item.amountReceived().signum()<=0||item.animalUuid()!=null||item.itemUuid()!=null
                     ||item.targetGroup()!=null||item.session()!=null)
                 throw new IllegalArgumentException("A mobile payment requires a customer, positive amount, and payment method.");
-            return milk.payment(new PhaseThreeDtos.PaymentRequest(item.customerUuid(),null,item.date(),
-                    item.amountReceived(),item.paymentMethod(),item.transactionReference(),item.notes(),null)).uuid();
+            PhaseThreeDtos.PaymentResponse payment=milk.payment(new PhaseThreeDtos.PaymentRequest(item.customerUuid(),null,item.date(),
+                    item.amountReceived(),item.paymentMethod(),item.transactionReference(),item.notes(),null));
+            return new ProcessedRecord(payment.uuid(),payment.transactionNumber(),null);
         }
         if(item.type()==MobileSyncType.MILK_SUPPLY) {
             if(item.buyerUuid()==null||item.session()==null
@@ -206,8 +210,8 @@ public class MobileSyncService {
                     item.buyerUuid(),item.date(),AavinSession.valueOf(item.session().name()),item.quantity(),
                     item.farmFat(),item.farmSnf(),item.density(),item.sampleReference(),item.receiptNumber(),
                     item.notes(),item.buyerFat(),item.buyerSnf(),item.acceptedQuantity(),item.rejectedQuantity(),
-                    item.rejectionReason()));
-            return supply.uuid();
+                    item.rejectionReason(),item.companyRate()));
+            return new ProcessedRecord(supply.uuid(),supply.transactionNumber(),null);
         }
         throw new IllegalArgumentException("Unsupported mobile sync record type.");
     }
@@ -216,11 +220,12 @@ public class MobileSyncService {
         String data=String.join("|",item.clientRecordUuid().toString(),item.type().name(),item.date().toString(),
                 value(item.animalUuid()),value(item.itemUuid()),value(item.session()),value(item.quantity()),
                 value(item.targetGroup()),item.notes()==null?"":item.notes().trim(),value(item.createdByUuid()),
-                value(item.customerUuid()),value(item.invoiceNumber()),value(item.saleTime()),value(item.paymentMethod()),
+                value(item.customerUuid()),value(item.saleTime()),value(item.paymentMethod()),
                 value(item.amountReceived()),value(item.transactionReference()),value(item.clientEstimatedRate()),value(item.clientEstimatedAmount()),
                 value(item.buyerUuid()),value(item.farmFat()),value(item.farmSnf()),value(item.density()),
                 value(item.sampleReference()),value(item.receiptNumber()),value(item.buyerFat()),value(item.buyerSnf()),
-                value(item.acceptedQuantity()),value(item.rejectedQuantity()),value(item.rejectionReason()));
+                value(item.acceptedQuantity()),value(item.rejectedQuantity()),value(item.rejectionReason()),
+                value(item.companyRate()));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(data.getBytes(StandardCharsets.UTF_8)));
@@ -229,4 +234,5 @@ public class MobileSyncService {
         }
     }
     private String value(Object value) { return value==null?"":value.toString(); }
+    private record ProcessedRecord(UUID serverRecordUuid, String transactionNumber, String invoiceNumber) {}
 }

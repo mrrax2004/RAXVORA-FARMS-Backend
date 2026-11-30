@@ -40,7 +40,7 @@ public final class InventoryDtos {
     public record ItemResponse(UUID uuid, String name, InventoryItemType type, String category, String unit,
             BigDecimal purchasePrice, BigDecimal currentStock, BigDecimal minimumStock, UUID supplierUuid,
             String supplierName, String batchNumber, LocalDate expiryDate, String notes,
-            InventoryItemStatus status, boolean lowStock, boolean expired) {}
+            InventoryItemStatus status, boolean lowStock, boolean expired, String transactionNumber) {}
     public record PurchaseRequest(@NotNull UUID supplierUuid, @NotNull UUID itemUuid, @NotNull LocalDate purchaseDate,
             @NotNull @Positive @Digits(integer=11,fraction=3) BigDecimal quantity,
             @NotNull @PositiveOrZero @Digits(integer=10,fraction=2) BigDecimal unitPrice,
@@ -82,7 +82,7 @@ public final class InventoryDtos {
     public record InventoryTransactionResponse(UUID uuid, UUID itemUuid, String itemName,
             InventoryTransactionType type, BigDecimal quantityChange, String unit, BigDecimal unitCost,
             LocalDate date, UUID animalUuid, String animalTag, UUID referenceUuid, String reason,
-            String recordedBy, Instant createdAt) {}
+            String recordedBy, Instant createdAt, String transactionNumber) {}
     public record AlertResponse(UUID itemUuid, String itemName, InventoryItemType type,
             BigDecimal currentStock, BigDecimal minimumStock, String unit, String alertType, LocalDate expiryDate) {}
     public record ReportRow(LocalDate date, String type, String item, String category, String animal,

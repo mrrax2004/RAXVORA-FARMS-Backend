@@ -6,6 +6,8 @@ import com.dairyfarm.model.*;
 import com.dairyfarm.repository.FarmRepository;
 import com.dairyfarm.repository.MilkStockTransactionRepository;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,16 +19,20 @@ public class MilkStockService {
     private final MilkStockTransactionRepository transactions;
     private final FarmRepository farms;
     private final CurrentUserService currentUser;
+    private final TransactionNumberService transactionNumbers;
+    private final Clock clock;
 
     public MilkStockService(MilkStockTransactionRepository transactions, FarmRepository farms,
-                            CurrentUserService currentUser) {
+                            CurrentUserService currentUser, TransactionNumberService transactionNumbers, Clock clock) {
         this.transactions = transactions;
         this.farms = farms;
         this.currentUser = currentUser;
+        this.transactionNumbers = transactionNumbers;
+        this.clock = clock;
     }
 
     @Transactional
-    public void record(Farm farm, MilkStockTransactionType type, BigDecimal change,
+    public String record(Farm farm, MilkStockTransactionType type, BigDecimal change,
                        MilkCollection collection, MilkProduction production, MilkSale sale,
                        MilkDelivery delivery, AavinMilkSupply supply, String note) {
         Farm locked = farms.findLockedByUuid(farm.getUuid())
@@ -39,6 +45,15 @@ public class MilkStockService {
 
         MilkStockTransaction row = new MilkStockTransaction();
         row.setFarm(locked);
+        LocalDate date = production != null ? production.getProductionDate()
+                : sale != null ? sale.getSaleDate()
+                : delivery != null ? delivery.getDeliveryDate()
+                : supply != null ? supply.getSupplyDate()
+                : collection != null ? collection.getCollectionDate() : LocalDate.now(clock);
+        TransactionNumberType numberType = type == MilkStockTransactionType.CORRECTION
+                || type == MilkStockTransactionType.WASTE
+                ? TransactionNumberType.ADJ : TransactionNumberType.MST;
+        row.setTransactionNumber(transactionNumbers.next(locked, numberType, date));
         row.setType(type);
         row.setQuantityChange(change);
         row.setCollection(collection);
@@ -49,6 +64,7 @@ public class MilkStockService {
         row.setRecordedBy(currentUser.get());
         row.setReferenceNote(note);
         transactions.save(row);
+        return row.getTransactionNumber();
     }
 
     @Transactional(readOnly = true)

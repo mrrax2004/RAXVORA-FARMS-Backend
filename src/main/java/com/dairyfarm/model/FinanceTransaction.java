@@ -15,13 +15,16 @@ import java.time.LocalDate;
 
 @Entity
 @Table(name = "finance_transactions",
-        uniqueConstraints = @UniqueConstraint(name = "uq_finance_recurring_occurrence",
-                columnNames = {"recurring_template_uuid", "occurrence_date"}),
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uq_finance_recurring_occurrence", columnNames = {"recurring_template_uuid", "occurrence_date"}),
+                @UniqueConstraint(name = "uq_finance_transaction_number", columnNames = {"farm_uuid", "transaction_number"})},
         indexes = @Index(name = "idx_finance_tx_farm_date", columnList = "farm_uuid,transaction_date"))
 public class FinanceTransaction extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "farm_uuid", nullable = false)
     private Farm farm;
+    @Column(name = "transaction_number", length = 32)
+    private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "account_uuid", nullable = false)
     private FinanceAccount account;
@@ -50,6 +53,8 @@ public class FinanceTransaction extends BaseEntity {
 
     public Farm getFarm() { return farm; }
     public void setFarm(Farm value) { farm = value; }
+    public String getTransactionNumber() { return transactionNumber; }
+    public void setTransactionNumber(String value) { transactionNumber = value; }
     public FinanceAccount getAccount() { return account; }
     public void setAccount(FinanceAccount value) { account = value; }
     public FinanceType getType() { return type; }

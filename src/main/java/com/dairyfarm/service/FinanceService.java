@@ -30,16 +30,19 @@ public class FinanceService {
     private final FeedPurchaseRepository purchases;
     private final AavinSettlementRepository settlements;
     private final AavinPaymentRepository aavinPayments;
+    private final TransactionNumberService transactionNumbers;
     private final Clock clock;
 
     public FinanceService(FinanceAccountRepository accounts, FinanceTransactionRepository transactions,
             RecurringFinanceTemplateRepository templates, FarmRepository farms, CurrentUserService currentUser,
             MilkSaleRepository sales, CustomerPaymentRepository customerPayments, MilkBillRepository milkBills,
             FeedPurchaseRepository purchases,
-            AavinSettlementRepository settlements, AavinPaymentRepository aavinPayments, Clock clock) {
+            AavinSettlementRepository settlements, AavinPaymentRepository aavinPayments,
+            TransactionNumberService transactionNumbers, Clock clock) {
         this.accounts=accounts; this.transactions=transactions; this.templates=templates; this.farms=farms;
         this.currentUser=currentUser; this.sales=sales; this.customerPayments=customerPayments; this.milkBills=milkBills;
-        this.purchases=purchases; this.settlements=settlements; this.aavinPayments=aavinPayments; this.clock=clock;
+        this.purchases=purchases; this.settlements=settlements; this.aavinPayments=aavinPayments;
+        this.transactionNumbers=transactionNumbers; this.clock=clock;
     }
 
     @Transactional(readOnly=true)
@@ -80,6 +83,8 @@ public class FinanceService {
         if(!account.isStatus()) throw new IllegalArgumentException("Select an active finance account.");
         if(request.date().isAfter(today())) throw new IllegalArgumentException("Finance transaction date cannot be in the future.");
         FinanceTransaction row=new FinanceTransaction(); row.setFarm(farm); row.setAccount(account);
+        if(request.type()==FinanceType.INCOME)
+            row.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, request.date()));
         row.setType(request.type()); row.setCategory(request.category()); row.setDate(request.date());
         row.setAmount(money(request.amount())); row.setDescription(request.description().trim());
         row.setNotes(clean(request.notes())); row.setRecordedBy(currentUser.get());
@@ -204,6 +209,8 @@ public class FinanceService {
                     FinanceTransaction transaction=new FinanceTransaction(); transaction.setFarm(farm);
                     transaction.setAccount(row.getAccount()); transaction.setType(row.getType());
                     transaction.setCategory(row.getCategory()); transaction.setDate(occurrence);
+                    if(row.getType()==FinanceType.INCOME)
+                        transaction.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, occurrence));
                     transaction.setAmount(row.getAmount()); transaction.setDescription(row.getName());
                     transaction.setRecurringTemplate(row); transaction.setOccurrenceDate(occurrence);
                     transaction.setRecordedBy(row.getCreatedBy()); transactions.save(transaction); generated++;
@@ -241,7 +248,7 @@ public class FinanceService {
     private FinanceDtos.TransactionResponse transactionResponse(FinanceTransaction row) {
         return new FinanceDtos.TransactionResponse(row.getUuid(),row.getAccount().getUuid(),row.getAccount().getName(),
                 row.getType(),row.getCategory(),row.getDate(),row.getAmount(),row.getDescription(),row.getNotes(),
-                row.getRecurringTemplate()==null?"MANUAL":"RECURRING",row.getCreatedAt());
+                row.getRecurringTemplate()==null?"MANUAL":"RECURRING",row.getCreatedAt(),row.getTransactionNumber());
     }
     private FinanceDtos.RecurringResponse templateResponse(RecurringFinanceTemplate row) {
         return new FinanceDtos.RecurringResponse(row.getUuid(),row.getName(),row.getAccount().getUuid(),

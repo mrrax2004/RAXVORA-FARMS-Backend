@@ -84,9 +84,13 @@ public class MilkProcurementController {
         return procurement.supplyAudit(uuid);
     }
     @PatchMapping("/supplies/{uuid}/verification")
-    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
+    @PreAuthorize("hasRole('ADMIN')")
     public MilkProcurementDtos.SupplyResponse verifySupply(@PathVariable UUID uuid,
             @Valid @RequestBody MilkProcurementDtos.SupplyVerificationRequest request) { return procurement.verifySupply(uuid,request); }
+    @PatchMapping("/supplies/{uuid}/edit")
+    @PreAuthorize("hasRole('ADMIN')")
+    public MilkProcurementDtos.SupplyResponse adminEditSupply(@PathVariable UUID uuid,
+            @Valid @RequestBody MilkProcurementDtos.SupplyAdminEditRequest request) { return procurement.adminEditSupply(uuid,request); }
     @PatchMapping("/supplies/{uuid}/rate")
     @PreAuthorize("hasRole('ADMIN')")
     public MilkProcurementDtos.SupplyResponse overrideSupplyRate(@PathVariable UUID uuid,

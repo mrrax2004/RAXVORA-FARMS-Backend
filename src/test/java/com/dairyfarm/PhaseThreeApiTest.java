@@ -73,13 +73,16 @@ class PhaseThreeApiTest {
         JsonNode production=json(mvc.perform(post("/api/milk/production").header("Authorization",auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("animalUuid",animalUuid,
                                 "productionDate",today.toString(),"session","MORNING","quantity",8.5))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.quantity").value(8.5)).andReturn());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quantity").value(8.5))
+                .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("MPR-\\d{4}-\\d{6}"))).andReturn());
         mvc.perform(post("/api/milk/production").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("animalUuid",animalUuid,"productionDate",today.toString(),"session","MORNING","quantity",9))))
                 .andExpect(status().isConflict());
         mvc.perform(patch("/api/milk/production/{uuid}",production.get("uuid").asText()).header("Authorization",auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("quantity",8.75,"correctionReason","Scale correction"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.quantity").value(8.75));
+        mvc.perform(get("/api/milk/stock/transactions").header("Authorization",auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].transactionNumber").value(org.hamcrest.Matchers.matchesPattern("ADJ-\\d{4}-\\d{6}")));
         mvc.perform(get("/api/milk/production/{uuid}/audit",production.get("uuid").asText()).header("Authorization",auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].correctionReason").value("Scale correction"));
 
@@ -119,7 +122,8 @@ class PhaseThreeApiTest {
                 .andExpect(jsonPath("$.availableQuantity").value(8.75));
         mvc.perform(post("/api/milk/stock/opening").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("quantity",11.25,"note","Initial stock"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(20));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(20))
+                .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("MST-\\d{4}-\\d{6}")));
         mvc.perform(post("/api/milk/stock/opening").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("quantity",1,"note","Duplicate opening"))))
                 .andExpect(status().isConflict());
@@ -127,7 +131,9 @@ class PhaseThreeApiTest {
         JsonNode sale=json(mvc.perform(post("/api/milk/sales").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("invoiceNumber","INV-001","customerUuid",customerUuid,"saleDate",today.toString(),
                                 "quantity",5,"unitPrice",10,"discount",0,"paymentMethod","UPI","initialPayment",20))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalAmount").value(240))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("SAL-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.invoiceNumber").value(org.hamcrest.Matchers.matchesPattern("INV-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.totalAmount").value(240))
                 .andExpect(jsonPath("$.unitPrice").value(48)).andExpect(jsonPath("$.originalUnitPrice").value(48))
                 .andExpect(jsonPath("$.paidAmount").value(20)).andExpect(jsonPath("$.paymentStatus").value("PARTIAL")).andReturn());
         mvc.perform(get("/api/milk/customers/{uuid}",customerUuid).header("Authorization",auth))
@@ -182,7 +188,8 @@ class PhaseThreeApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.generated").value(0));
         JsonNode delivery=json(mvc.perform(get("/api/milk/deliveries").header("Authorization",auth)
                         .param("from",today.toString()).param("to",today.toString()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].unitPrice").value(48))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].transactionNumber").value(org.hamcrest.Matchers.matchesPattern("DLV-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.content[0].unitPrice").value(48))
                 .andExpect(jsonPath("$.content[0].totalAmount").value(0)).andReturn()).get("content").get(0);
         mvc.perform(patch("/api/milk/deliveries/{uuid}",delivery.get("uuid").asText()).header("Authorization",auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status","PARTIAL","deliveredQuantity",1))))
@@ -197,7 +204,7 @@ class PhaseThreeApiTest {
         mvc.perform(get("/api/milk/reports.csv").header("Authorization",auth).param("type","sales")
                         .param("from",today.toString()).param("to",today.toString()))
                 .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
-                        .string(org.hamcrest.Matchers.containsString("INV-001")));
+                        .string(org.hamcrest.Matchers.containsString(sale.get("invoiceNumber").asText())));
         mvc.perform(get("/api/milk/dashboard").header("Authorization",auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.activeCustomers").value(2))
                 .andExpect(jsonPath("$.todayRevenue").value(300)).andExpect(jsonPath("$.availableStock").value(11));
@@ -264,6 +271,31 @@ class PhaseThreeApiTest {
                         .param("from",today.toString()).param("to",today.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].unitPrice").value(48))
                 .andExpect(jsonPath("$.content[0].totalAmount").value(96));
+
+        mvc.perform(post("/api/milk/subscriptions").header("Authorization",auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("customerUuid",defaultCustomerUuid,
+                                "dailyQuantity",1,"session","MORNING","startDate",today.plusDays(2).toString(),"unitPrice",11))))
+                .andExpect(status().isOk());
+        java.util.UUID farmUuid=java.util.UUID.fromString(adminUser.get("farmUuid").asText());
+        assertEquals(2,milk.generateForFarm(farmUuid,today.plusDays(2)));
+        JsonNode sameDayDeliveries=json(mvc.perform(get("/api/milk/deliveries").header("Authorization",auth)
+                        .param("from",today.plusDays(2).toString()).param("to",today.plusDays(2).toString()))
+                .andExpect(status().isOk()).andReturn());
+        JsonNode cancelledDelivery=sameDayDeliveries.get("content").get(0);
+        String cancelledNumber=cancelledDelivery.get("transactionNumber").asText();
+        mvc.perform(patch("/api/milk/deliveries/{uuid}",cancelledDelivery.get("uuid").asText()).header("Authorization",auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status","CANCELLED","deliveredQuantity",0))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.transactionNumber").value(cancelledNumber))
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertEquals(2,milk.generateForFarm(farmUuid,today.plusDays(3)));
+        JsonNode postCancellationDeliveries=json(mvc.perform(get("/api/milk/deliveries").header("Authorization",auth)
+                        .param("from",today.plusDays(3).toString()).param("to",today.plusDays(3).toString()))
+                .andExpect(status().isOk()).andReturn());
+        org.junit.jupiter.api.Assertions.assertEquals(2,postCancellationDeliveries.get("content").size());
+        for (JsonNode row : postCancellationDeliveries.get("content")) {
+            org.junit.jupiter.api.Assertions.assertTrue(row.get("transactionNumber").asText().matches("DLV-\\d{4}-\\d{6}"));
+            org.junit.jupiter.api.Assertions.assertNotEquals(cancelledNumber,row.get("transactionNumber").asText());
+        }
 
         JsonNode otherFarm=json(mvc.perform(post("/api/farms").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("name","Isolated Farm","ownerName","Owner"))))

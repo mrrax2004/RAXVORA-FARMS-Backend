@@ -13,13 +13,16 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "milk_supplies", uniqueConstraints = @UniqueConstraint(name = "uq_aavin_receipt",
-        columnNames = {"farm_uuid", "buyer_uuid", "receipt_number"}),
+@Table(name = "milk_supplies", uniqueConstraints = {
+        @UniqueConstraint(name = "uq_aavin_receipt", columnNames = {"farm_uuid", "buyer_uuid", "receipt_number"}),
+        @UniqueConstraint(name = "uq_aavin_supply_transaction_number", columnNames = {"farm_uuid", "transaction_number"})},
         indexes = @Index(name = "idx_aavin_supply_farm_date", columnList = "farm_uuid,supply_date,session"))
 public class AavinMilkSupply extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "farm_uuid", nullable = false)
     private Farm farm;
+    @Column(name = "transaction_number", length = 32)
+    private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "buyer_uuid", nullable = false)
     private MilkBuyer buyer;
@@ -47,6 +50,8 @@ public class AavinMilkSupply extends BaseEntity {
 
     public Farm getFarm() { return farm; }
     public void setFarm(Farm value) { farm = value; }
+    public String getTransactionNumber() { return transactionNumber; }
+    public void setTransactionNumber(String value) { transactionNumber = value; }
     public MilkBuyer getBuyer() { return buyer; }
     public void setBuyer(MilkBuyer value) { buyer = value; }
     public LocalDate getSupplyDate() { return supplyDate; }

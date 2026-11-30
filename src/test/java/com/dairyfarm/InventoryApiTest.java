@@ -68,6 +68,11 @@ class InventoryApiTest {
                                 "invoiceNumber", "FEED-100", "initialPayment", 20))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalAmount").value(80))
                 .andExpect(jsonPath("$.outstanding").value(60)).andReturn());
+        mvc.perform(post("/api/inventory/items/{uuid}/adjustments", feed.get("uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("quantity", 1, "type", "WASTAGE", "reason", "Damaged feed"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("ADJ-\\d{4}-\\d{6}")));
         mvc.perform(post("/api/inventory/purchases").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("supplierUuid", supplierUuid, "itemUuid", feed.get("uuid").asText(),

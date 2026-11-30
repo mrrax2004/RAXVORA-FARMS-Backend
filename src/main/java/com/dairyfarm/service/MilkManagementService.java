@@ -43,6 +43,7 @@ public class MilkManagementService {
     private final FarmRepository farms;
     private final CurrentUserService currentUser;
     private final MilkStockService milkStock;
+    private final TransactionNumberService transactionNumbers;
     private final Clock clock;
 
     public MilkManagementService(MilkProductionRepository production, MilkProductionAuditRepository audits,
@@ -53,13 +54,14 @@ public class MilkManagementService {
             MilkBillAdjustmentRepository billAdjustments,
             AnimalRepository animals, FarmRepository farms,
             CustomerMilkRateRepository customerMilkRates, CurrentUserService currentUser,
-            MilkStockService milkStock, Clock clock) {
+            MilkStockService milkStock, TransactionNumberService transactionNumbers, Clock clock) {
         this.production = production; this.audits = audits; this.collections = collections;
         this.stockTransactions = stockTransactions; this.customers = customers; this.customerMilkRates = customerMilkRates;
         this.sales = sales; this.saleItems = saleItems;
         this.subscriptions = subscriptions; this.deliveries = deliveries; this.payments = payments;
         this.bills = bills; this.billItems = billItems; this.billAdjustments = billAdjustments; this.animals = animals;
-        this.farms = farms; this.currentUser = currentUser; this.milkStock = milkStock; this.clock = clock;
+        this.farms = farms; this.currentUser = currentUser; this.milkStock = milkStock;
+        this.transactionNumbers = transactionNumbers; this.clock = clock;
     }
 
     @Transactional
@@ -80,6 +82,7 @@ public class MilkManagementService {
         if (request.productionDate().isAfter(today())) throw new IllegalArgumentException("Production date cannot be in the future.");
         MilkProduction row = new MilkProduction();
         row.setFarm(farm); row.setAnimal(animal); row.setProductionDate(request.productionDate());
+        row.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.MPR, request.productionDate()));
         row.setSession(request.session()); row.setQuantity(money(request.quantity())); row.setRecordedBy(currentUser.get());
         row.setNotes(request.notes());
         MilkProduction saved = production.saveAndFlush(row);
@@ -105,6 +108,7 @@ public class MilkManagementService {
             eligibleForMilk(animal);
             MilkProduction row = new MilkProduction();
             row.setFarm(farm); row.setAnimal(animal); row.setProductionDate(request.productionDate());
+            row.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.MPR, request.productionDate()));
             row.setSession(request.session()); row.setQuantity(money(item.quantity())); row.setRecordedBy(currentUser.get());
             row.setNotes(item.notes());
             MilkProduction saved = production.saveAndFlush(row);
@@ -168,8 +172,8 @@ public class MilkManagementService {
         Farm farm = lockFarm();
         if (stockTransactions.existsByFarm_UuidAndType(farm.getUuid(), MilkStockTransactionType.OPENING))
             throw new ConflictException("Opening stock can only be recorded once.");
-        stock(farm, MilkStockTransactionType.OPENING, money(request.quantity()), null, null, null, request.note().trim());
-        return new PhaseThreeDtos.StockResponse(stockTransactions.stock(farm.getUuid()));
+        String transactionNumber = stock(farm, MilkStockTransactionType.OPENING, money(request.quantity()), null, null, null, request.note().trim());
+        return new PhaseThreeDtos.StockResponse(stockTransactions.stock(farm.getUuid()), transactionNumber);
     }
     @Transactional
     public PhaseThreeDtos.StockResponse stockAdjustment(MilkStockTransactionType type, PhaseThreeDtos.StockAdjustment request) {
@@ -180,8 +184,8 @@ public class MilkManagementService {
         BigDecimal change = type == MilkStockTransactionType.CORRECTION ? amount : amount.negate();
         if (stockTransactions.stock(farm.getUuid()).add(change).signum() < 0)
             throw new ConflictException("Milk stock cannot become negative.");
-        stock(farm, type, change, null, null, null, request.note().trim());
-        return new PhaseThreeDtos.StockResponse(stockTransactions.stock(farm.getUuid()));
+        String transactionNumber = stock(farm, type, change, null, null, null, request.note().trim());
+        return new PhaseThreeDtos.StockResponse(stockTransactions.stock(farm.getUuid()), transactionNumber);
     }
     @Transactional(readOnly = true)
     public PhaseThreeDtos.StockResponse stock() { return new PhaseThreeDtos.StockResponse(stockTransactions.stock(farmUuid())); }
@@ -192,7 +196,7 @@ public class MilkManagementService {
                         t.getCollection()==null?null:t.getCollection().getUuid(),
                         t.getProduction()==null?null:t.getProduction().getUuid(),t.getSale()==null?null:t.getSale().getUuid(),
                         t.getDelivery()==null?null:t.getDelivery().getUuid(),t.getSupply()==null?null:t.getSupply().getUuid(),
-                        t.getReferenceNote(),t.getRecordedBy().getFullName(),t.getCreatedAt()));
+                        t.getReferenceNote(),t.getRecordedBy().getFullName(),t.getCreatedAt(),t.getTransactionNumber()));
     }
 
     @Transactional
@@ -305,7 +309,9 @@ public class MilkManagementService {
         if (initial.compareTo(amount)>0) throw new IllegalArgumentException("Initial payment cannot exceed invoice total.");
         BigDecimal currentStock=stockTransactions.stock(farm.getUuid());
         if(currentStock.compareTo(request.quantity())<0) throw new ConflictException("Insufficient milk stock for this sale.");
-        MilkSale sale = new MilkSale(); sale.setFarm(farm); sale.setInvoiceNumber(request.invoiceNumber().trim());
+        MilkSale sale = new MilkSale(); sale.setFarm(farm);
+        sale.setInvoiceNumber(transactionNumbers.next(farm, TransactionNumberType.INV, request.saleDate()));
+        sale.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.SAL, request.saleDate()));
         sale.setCustomer(customer); sale.setSaleDate(request.saleDate()); sale.setQuantity(money(request.quantity()));
         sale.setSaleTime(request.saleTime());
         sale.setUnitPrice(appliedRate); sale.setOriginalUnitPrice(originalRate);
@@ -457,8 +463,7 @@ public class MilkManagementService {
         bill.setPeriodEnd(periodEnd);
         bill.setPreviousOutstanding(zero(payments.outstanding(customer.getUuid())).max(ZERO));
         bill.setGeneratedBy(currentUser.get());
-        bill.setInvoiceNumber("MB-" + periodStart.toString().replace("-", "") + "-"
-                + UUID.randomUUID().toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT));
+        bill.setInvoiceNumber(transactionNumbers.next(farm, TransactionNumberType.INV, periodEnd));
         BigDecimal totalQuantity = completedDeliveries.stream().map(MilkDelivery::getDeliveredQuantity)
                 .reduce(ZERO, BigDecimal::add);
         BigDecimal totalAmount = completedDeliveries.stream()
@@ -569,6 +574,7 @@ public class MilkManagementService {
             if(s.getStartDate().isAfter(date) || (s.getEndDate()!=null && s.getEndDate().isBefore(date))) continue;
             if(deliveries.existsBySubscription_UuidAndDeliveryDate(s.getUuid(),date)) continue;
             MilkDelivery d=new MilkDelivery(); d.setFarm(s.getFarm()); d.setSubscription(s); d.setDeliveryDate(date);
+            d.setTransactionNumber(transactionNumbers.next(s.getFarm(), TransactionNumberType.DLV, date));
             RateSelection selectedRate=selectRate(s.getCustomer(),date);
             d.setScheduledQuantity(s.getDailyQuantity()); d.setUnitPrice(selectedRate.rate());
             d.setTotalAmount(ZERO);
@@ -691,19 +697,20 @@ public class MilkManagementService {
     private CustomerPayment recordPayment(Farm farm,Customer customer,MilkSale sale,MilkBill bill,LocalDate date,BigDecimal amount,
                                            PaymentMethod method,String reference,String notes) {
         CustomerPayment payment=new CustomerPayment(); payment.setFarm(farm); payment.setCustomer(customer);
+        payment.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, date));
         payment.setSale(sale); payment.setBill(bill);
         payment.setPaymentDate(date); payment.setAmount(amount); payment.setMethod(method);
         payment.setReceivedBy(currentUser.get()); payment.setNotes(notes);
         payment.setTransactionReference(reference==null||reference.isBlank()?null:reference.trim());
         return payments.save(payment);
     }
-    private void stock(Farm farm,MilkStockTransactionType type,BigDecimal change,MilkCollection collection,MilkSale sale,
+    private String stock(Farm farm,MilkStockTransactionType type,BigDecimal change,MilkCollection collection,MilkSale sale,
                        MilkDelivery delivery,String note) {
-        stock(farm, type, change, collection, sale, delivery, note, null);
+        return stock(farm, type, change, collection, sale, delivery, note, null);
     }
-    private void stock(Farm farm,MilkStockTransactionType type,BigDecimal change,MilkCollection collection,MilkSale sale,
+    private String stock(Farm farm,MilkStockTransactionType type,BigDecimal change,MilkCollection collection,MilkSale sale,
                        MilkDelivery delivery,String note,MilkProduction production) {
-        milkStock.record(farm, type, change, collection, production, sale, delivery, null, note);
+        return milkStock.record(farm, type, change, collection, production, sale, delivery, null, note);
     }
     private Animal animal(UUID uuid) { return animals.findByUuidAndFarm_UuidAndArchivedFalse(uuid,farmUuid())
             .orElseThrow(()->new NotFoundException("Animal not found in this farm.")); }
@@ -762,7 +769,8 @@ public class MilkManagementService {
     }
     private static PhaseThreeDtos.ProductionResponse productionResponse(MilkProduction p) {
         return new PhaseThreeDtos.ProductionResponse(p.getUuid(),p.getAnimal().getUuid(),p.getAnimal().getTagNumber(),p.getAnimal().getName(),
-                p.getProductionDate(),p.getSession(),p.getQuantity(),p.getRecordedBy().getFullName(),p.getNotes(),p.getCreatedAt(),p.getUpdatedAt());
+                p.getProductionDate(),p.getSession(),p.getQuantity(),p.getRecordedBy().getFullName(),p.getNotes(),p.getCreatedAt(),
+                p.getUpdatedAt(),p.getTransactionNumber());
     }
     private static PhaseThreeDtos.CollectionResponse collectionResponse(MilkCollection c) {
         return new PhaseThreeDtos.CollectionResponse(c.getUuid(),c.getCollectionDate(),c.getSession(),c.getTotalQuantity(),
@@ -821,14 +829,14 @@ public class MilkManagementService {
                 s.getSaleDate(),s.getSaleTime(),s.getQuantity(),s.getUnitPrice(),s.getDiscount(),s.getTotalAmount(),paid,
                 s.getTotalAmount().subtract(paid).max(ZERO),s.getPaymentStatus(),s.getPaymentMethod(),s.getNotes(),s.getCreatedAt(),
                 s.getOriginalUnitPrice(),s.getRateOverrideReason(),
-                s.getRateOverrideBy() == null ? null : s.getRateOverrideBy().getFullName());
+                s.getRateOverrideBy() == null ? null : s.getRateOverrideBy().getFullName(),s.getTransactionNumber());
     }
     private static PhaseThreeDtos.PaymentResponse paymentResponse(CustomerPayment p) {
         return new PhaseThreeDtos.PaymentResponse(p.getUuid(),p.getCustomer().getUuid(),p.getCustomer().getName(),
                 p.getSale()!=null?p.getSale().getUuid():null,
                 p.getSale()!=null?p.getSale().getInvoiceNumber():p.getBill()!=null?p.getBill().getInvoiceNumber():null,
                 p.getPaymentDate(),p.getAmount(),p.getMethod(),p.getTransactionReference(),p.getReceivedBy().getFullName(),
-                p.getCreatedAt(),p.getBill()==null?null:p.getBill().getUuid());
+                p.getCreatedAt(),p.getBill()==null?null:p.getBill().getUuid(),p.getTransactionNumber());
     }
     private static PhaseThreeDtos.SubscriptionResponse subscriptionResponse(MilkSubscription s) {
         return new PhaseThreeDtos.SubscriptionResponse(s.getUuid(),s.getCustomer().getUuid(),s.getCustomer().getName(),
@@ -837,6 +845,6 @@ public class MilkManagementService {
     private static PhaseThreeDtos.DeliveryResponse deliveryResponse(MilkDelivery d) {
         return new PhaseThreeDtos.DeliveryResponse(d.getUuid(),d.getSubscription().getUuid(),d.getSubscription().getCustomer().getUuid(),
                 d.getSubscription().getCustomer().getName(),d.getDeliveryDate(),d.getScheduledQuantity(),d.getDeliveredQuantity(),
-                d.getStatus(),d.getNotes(),d.getUnitPrice(),d.getTotalAmount());
+                d.getStatus(),d.getNotes(),d.getUnitPrice(),d.getTotalAmount(),d.getTransactionNumber());
     }
 }

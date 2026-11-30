@@ -63,7 +63,8 @@ class FinanceApiTest {
                         .content(body(Map.of("accountUuid", accountUuid, "type", "INCOME",
                                 "category", "OTHER_INCOME", "date", today.toString(), "amount", 200,
                                 "description", "Manure sale"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.source").value("MANUAL"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.source").value("MANUAL"))
+                .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("RCP-\\d{4}-\\d{6}")));
         mvc.perform(post("/api/finance/transactions").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("accountUuid", accountUuid, "type", "EXPENSE",

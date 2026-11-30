@@ -45,6 +45,8 @@ public final class MilkProcurementDtos {
             LocalDate effectiveFrom, LocalDate effectiveUntil, String notes, String createdBy,
             Instant createdAt, List<RateSlabResponse> slabs) {}
 
+    // Company Supply entry: only 4 required company-reported fields; session, date, and buyer are still required for
+    // routing. Farm-side Fat/SNF testing fields are intentionally omitted from the form.
     public record SupplyRequest(@NotNull UUID buyerUuid, @NotNull LocalDate supplyDate, @NotNull AavinSession session,
             @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal quantity,
             @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal farmFat,
@@ -55,20 +57,37 @@ public final class MilkProcurementDtos {
             @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal buyerSnf,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal acceptedQuantity,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal rejectedQuantity,
-            @Size(max=1000) String rejectionReason) {
+            @Size(max=1000) String rejectionReason,
+            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal companyRate) {
         public SupplyRequest(UUID buyerUuid, LocalDate supplyDate, AavinSession session, BigDecimal quantity,
                 BigDecimal farmFat, BigDecimal farmSnf, BigDecimal density, String sampleReference,
                 String receiptNumber, String notes) {
             this(buyerUuid, supplyDate, session, quantity, farmFat, farmSnf, density, sampleReference,
-                    receiptNumber, notes, null, null, null, null, null);
+                    receiptNumber, notes, null, null, null, null, null, null);
+        }
+        // Convenience constructor used by mobile sync and legacy API calls without companyRate
+        public SupplyRequest(UUID buyerUuid, LocalDate supplyDate, AavinSession session, BigDecimal quantity,
+                BigDecimal farmFat, BigDecimal farmSnf, BigDecimal density, String sampleReference,
+                String receiptNumber, String notes, BigDecimal buyerFat, BigDecimal buyerSnf,
+                BigDecimal acceptedQuantity, BigDecimal rejectedQuantity, String rejectionReason) {
+            this(buyerUuid, supplyDate, session, quantity, farmFat, farmSnf, density, sampleReference,
+                    receiptNumber, notes, buyerFat, buyerSnf, acceptedQuantity, rejectedQuantity, rejectionReason, null);
         }
     }
+    // Admin verification action: VERIFIED, DISPUTED, or admin EDIT (edits values then auto-verifies)
     public record SupplyVerificationRequest(@NotNull AavinVerificationStatus status,
             @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal aavinFat,
             @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal aavinSnf,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal aavinRate,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal acceptedQuantity,
             @Size(max=100) String receiptNumber, @NotBlank @Size(max=1000) String reason) {}
+    // Admin EDIT action: edit all 4 company-reported values, preserve originals in audit, auto-verify
+    public record SupplyAdminEditRequest(
+            @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal quantity,
+            @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal aavinFat,
+            @PositiveOrZero @DecimalMax("100.00") @Digits(integer=3,fraction=2) BigDecimal aavinSnf,
+            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal aavinRate,
+            @NotBlank @Size(max=1000) String reason) {}
     public record SupplyRateOverrideRequest(@NotNull @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal ratePerLitre,
             @NotBlank @Size(max=1000) String reason) {}
     public record SupplyResponse(UUID uuid, UUID buyerUuid, String companyName, String centreName,
@@ -79,8 +98,10 @@ public final class MilkProcurementDtos {
             BigDecimal manualRate, BigDecimal aavinRate, BigDecimal applicableRate, BigDecimal estimatedValue,
             BigDecimal finalValue, boolean valueIsEstimate, UUID rateChartUuid, String rateChartName,
             AavinVerificationStatus status, String notes, String verificationNotes, UUID settlementUuid,
-            Instant createdAt) {}
+            Instant createdAt, String transactionNumber, String submittedBy, String verifiedBy) {}
     public record SupplyAuditResponse(UUID uuid, String reason, BigDecimal previousRate, BigDecimal newRate,
+            BigDecimal previousAavinFat, BigDecimal newAavinFat, BigDecimal previousAavinSnf, BigDecimal newAavinSnf,
+            BigDecimal previousAcceptedQuantity, BigDecimal newAcceptedQuantity,
             String previousStatus, String newStatus, String changedBy, Instant createdAt) {}
 
     public record SettlementRequest(@NotNull UUID buyerUuid, @NotBlank @Size(max=60) String settlementNumber,
@@ -94,7 +115,7 @@ public final class MilkProcurementDtos {
     public record PaymentRequest(@NotNull LocalDate paymentDate, @NotNull @Positive @Digits(integer=12,fraction=2) BigDecimal amount,
             @Size(max=160) String paymentReference, @Size(max=1000) String notes) {}
     public record PaymentResponse(UUID uuid, LocalDate paymentDate, BigDecimal amount,
-            String paymentReference, String notes, String recordedBy, Instant createdAt) {}
+            String paymentReference, String notes, String recordedBy, Instant createdAt, String transactionNumber) {}
     public record SettlementItemResponse(UUID supplyUuid, LocalDate supplyDate, AavinSession session,
             BigDecimal quantity, BigDecimal acceptedQuantity, BigDecimal appliedRate, BigDecimal milkValue,
             String receiptNumber) {}

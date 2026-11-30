@@ -50,8 +50,8 @@ class AavinProcurementApiTest {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
         mvc.perform(post("/api/milk/stock/opening").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(Map.of("quantity", 100, "note", "Procurement stock test opening"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(100));
+                        .content(body(Map.of("quantity", 300, "note", "Procurement stock test opening"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(300));
         JsonNode buyer = json(mvc.perform(post("/api/aavin/buyers").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("companyName", "Aavin",
                                 "centreName", "Central Collection", "centreCode", "AAVIN-CENTRAL",
@@ -72,14 +72,26 @@ class AavinProcurementApiTest {
                                 """.formatted(buyerUuid, today)))
                 .andExpect(status().isConflict());
 
-        JsonNode supply = json(mvc.perform(post("/api/aavin/supplies").header("Authorization", auth)
+        // Create a non-admin worker to submit a pending supply for the verification/settlement flow
+        mvc.perform(post("/api/users").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("username", "aavin-worker", "fullName", "Aavin Worker",
+                                "password", "worker-pass-12345", "roles", java.util.List.of("WORKER")))))
+                .andExpect(status().isOk());
+        String workerAuth = "Bearer " + json(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"aavin-worker\",\"password\":\"worker-pass-12345\"}"))
+                .andExpect(status().isOk()).andReturn()).get("token").asText();
+
+        JsonNode supply = json(mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
                                 "supplyDate", today.toString(), "session", "MORNING", "quantity", 100,
                                 "farmFat", 4, "farmSnf", 8.5, "receiptNumber", "RCPT-100"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.matchedRate").value(40))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("CSP-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.matchedRate").value(40))
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"))
                 .andExpect(jsonPath("$.valueIsEstimate").value(true)).andReturn());
         String supplyUuid = supply.get("uuid").asText();
-        mvc.perform(post("/api/aavin/supplies").header("Authorization", auth)
+        mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
                                 "supplyDate", today.toString(), "session", "EVENING", "quantity", 100,
                                 "farmFat", 4, "farmSnf", 8.5, "receiptNumber", "RCPT-100"))))
@@ -92,12 +104,15 @@ class AavinProcurementApiTest {
                         .content(body(Map.of("ratePerLitre", 43, "reason", "Corrected to the signed Aavin chart"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.manualRate").value(43));
 
-        mvc.perform(post("/api/aavin/supplies").header("Authorization", auth)
-                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
-                                "supplyDate", today.toString(), "session", "EVENING", "quantity", 25,
-                                "farmFat", 4.1, "farmSnf", 8.5, "receiptNumber", "RCPT-101"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RATE_UNAVAILABLE"))
-                .andExpect(jsonPath("$.applicableRate").doesNotExist());
+        // Non-admin cannot verify, dispute, or edit
+        mvc.perform(patch("/api/aavin/supplies/{uuid}/verification", supplyUuid).header("Authorization", workerAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status", "VERIFIED",
+                                "reason", "Attempt by worker"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/aavin/supplies/{uuid}/edit", supplyUuid).header("Authorization", workerAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("quantity", 90,
+                                "aavinFat", 4.0, "aavinSnf", 8.5, "aavinRate", 42, "reason", "Attempt by worker"))))
+                .andExpect(status().isForbidden());
 
         mvc.perform(patch("/api/aavin/supplies/{uuid}/verification", supplyUuid).header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status", "VERIFIED",
@@ -106,9 +121,9 @@ class AavinProcurementApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.fatDifference").doesNotExist())
                 .andExpect(jsonPath("$.finalValue").value(4214)).andExpect(jsonPath("$.valueIsEstimate").value(false));
         mvc.perform(get("/api/milk/stock").header("Authorization", auth))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(2));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(202));
         mvc.perform(get("/api/aavin/supplies/{uuid}/audit", supplyUuid).header("Authorization", auth))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));
 
         JsonNode settlement = json(mvc.perform(post("/api/aavin/settlements").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
@@ -122,7 +137,8 @@ class AavinProcurementApiTest {
         mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("paymentDate", today.toString(),
                                 "amount", 1000, "paymentReference", "BANK-1"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.payments[0].transactionNumber").value(org.hamcrest.Matchers.matchesPattern("RCP-\\d{4}-\\d{6}")))
+                .andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
                 .andExpect(jsonPath("$.remainingBalance").value(3214));
         mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("paymentDate", today.toString(),
@@ -137,6 +153,53 @@ class AavinProcurementApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("ratePerLitre", 45, "reason", "Late change not permitted"))))
                 .andExpect(status().isConflict());
+
+        // Admin creates a transaction -> automatically VERIFIED
+        mvc.perform(post("/api/aavin/supplies").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
+                                "supplyDate", today.toString(), "session", "EVENING", "quantity", 20,
+                                "buyerFat", 4.2, "buyerSnf", 8.6, "companyRate", 45))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("VERIFIED"))
+                .andExpect(jsonPath("$.aavinRate").value(45))
+                .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("CSP-\\d{4}-\\d{6}")));
+
+        // Non-admin creates a pending transaction -> Admin disputes with reason (preserves original values)
+        JsonNode toDispute = json(mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
+                                "supplyDate", today.toString(), "session", "EVENING", "quantity", 30,
+                                "buyerFat", 4.0, "buyerSnf", 8.5, "companyRate", 44))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_VERIFICATION")).andReturn());
+        mvc.perform(patch("/api/aavin/supplies/{uuid}/verification", toDispute.get("uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("status", "DISPUTED", "reason", "Fat reading mismatch"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISPUTED"))
+                .andExpect(jsonPath("$.aavinRate").value(44))
+                .andExpect(jsonPath("$.quantity").value(30));
+
+        // Non-admin creates a pending transaction -> Admin edits & confirms -> VERIFIED, original values in audit
+        JsonNode toEdit = json(mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
+                                "supplyDate", today.toString(), "session", "EVENING", "quantity", 40,
+                                "buyerFat", 4.1, "buyerSnf", 8.4, "companyRate", 43))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_VERIFICATION")).andReturn());
+        String editTxn = toEdit.get("transactionNumber").asText();
+        mvc.perform(patch("/api/aavin/supplies/{uuid}/edit", toEdit.get("uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("quantity", 42, "aavinFat", 4.3, "aavinSnf", 8.6,
+                                "aavinRate", 46, "reason", "Corrected per final slip"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("VERIFIED"))
+                .andExpect(jsonPath("$.transactionNumber").value(editTxn))
+                .andExpect(jsonPath("$.quantity").value(42))
+                .andExpect(jsonPath("$.aavinRate").value(46));
+        mvc.perform(get("/api/aavin/supplies/{uuid}/audit", toEdit.get("uuid").asText()).header("Authorization", auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].previousRate").value(43))
+                .andExpect(jsonPath("$[0].newRate").value(46))
+                .andExpect(jsonPath("$[0].previousAavinFat").value(4.1))
+                .andExpect(jsonPath("$[0].newAavinFat").value(4.3));
         mvc.perform(put("/api/aavin/rate-charts/{uuid}/period", chart.get("uuid").asText())
                         .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("effectiveUntil", today.toString(), "reason", "Close actual chart period"))))

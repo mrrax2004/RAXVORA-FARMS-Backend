@@ -13,9 +13,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "customer_payments", indexes = @Index(name = "idx_payment_farm_customer_date", columnList = "farm_uuid,customer_uuid,payment_date"))
+@Table(name = "customer_payments", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
+        name = "uq_customer_payment_transaction_number", columnNames = {"farm_uuid", "transaction_number"}),
+        indexes = @Index(name = "idx_payment_farm_customer_date", columnList = "farm_uuid,customer_uuid,payment_date"))
 public class CustomerPayment extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "farm_uuid", nullable = false) private Farm farm;
+    @Column(name = "transaction_number", length = 32) private String transactionNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "customer_uuid", nullable = false) private Customer customer;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "sale_uuid") private MilkSale sale;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "bill_uuid") private MilkBill bill;
@@ -26,6 +29,7 @@ public class CustomerPayment extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "received_by_uuid", nullable = false) private AppUser receivedBy;
     @Column(length = 1000) private String notes;
     public Farm getFarm() { return farm; } public void setFarm(Farm v) { farm = v; }
+    public String getTransactionNumber() { return transactionNumber; } public void setTransactionNumber(String v) { transactionNumber = v; }
     public Customer getCustomer() { return customer; } public void setCustomer(Customer v) { customer = v; }
     public MilkSale getSale() { return sale; } public void setSale(MilkSale v) { sale = v; }
     public MilkBill getBill() { return bill; } public void setBill(MilkBill v) { bill = v; }

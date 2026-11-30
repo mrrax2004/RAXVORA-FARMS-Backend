@@ -15,10 +15,13 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "milk_sales", uniqueConstraints = @UniqueConstraint(name = "uq_milk_invoice", columnNames = {"farm_uuid", "invoice_number"}),
+@Table(name = "milk_sales", uniqueConstraints = {
+        @UniqueConstraint(name = "uq_milk_invoice", columnNames = {"farm_uuid", "invoice_number"}),
+        @UniqueConstraint(name = "uq_milk_sale_transaction_number", columnNames = {"farm_uuid", "transaction_number"})},
         indexes = @Index(name = "idx_sale_farm_date", columnList = "farm_uuid,sale_date"))
 public class MilkSale extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "farm_uuid", nullable = false) private Farm farm;
+    @Column(name = "transaction_number", length = 32) private String transactionNumber;
     @Column(name = "invoice_number", nullable = false, length = 60) private String invoiceNumber;
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "customer_uuid", nullable = false) private Customer customer;
     @Column(name = "sale_date", nullable = false) private LocalDate saleDate;
@@ -36,6 +39,7 @@ public class MilkSale extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "created_by_uuid", nullable = false) private AppUser createdBy;
     @Column(length = 1500) private String notes;
     public Farm getFarm() { return farm; } public void setFarm(Farm v) { farm = v; }
+    public String getTransactionNumber() { return transactionNumber; } public void setTransactionNumber(String v) { transactionNumber = v; }
     public String getInvoiceNumber() { return invoiceNumber; } public void setInvoiceNumber(String v) { invoiceNumber = v; }
     public Customer getCustomer() { return customer; } public void setCustomer(Customer v) { customer = v; }
     public LocalDate getSaleDate() { return saleDate; } public void setSaleDate(LocalDate v) { saleDate = v; }
