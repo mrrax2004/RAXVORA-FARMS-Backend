@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface MilkDeliveryRepository extends JpaRepository<MilkDelivery, UUID> {
     Page<MilkDelivery> findAllByFarm_UuidAndDeliveryDateBetween(UUID farm, LocalDate from, LocalDate to, Pageable pageable);
     java.util.Optional<MilkDelivery> findByUuidAndFarm_Uuid(UUID uuid, UUID farm);
+    java.util.Optional<MilkDelivery> findByFarm_UuidAndSubscription_UuidAndDeliveryDate(UUID farm, UUID subscription, LocalDate date);
     boolean existsBySubscription_UuidAndDeliveryDate(UUID subscription, LocalDate date);
     boolean existsBySubscription_Uuid(UUID subscription);
     long countByFarm_UuidAndDeliveryDateAndStatus(UUID farm, LocalDate date, MilkDeliveryStatus status);

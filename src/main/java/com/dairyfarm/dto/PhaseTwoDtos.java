@@ -8,6 +8,7 @@ import com.dairyfarm.model.ObservationPeriod;
 import com.dairyfarm.model.PregnancyResult;
 import com.dairyfarm.model.PregnancyTestType;
 import com.dairyfarm.model.ReminderCategory;
+import com.dairyfarm.model.ReminderFrequency;
 import com.dairyfarm.model.ReminderPriority;
 import com.dairyfarm.model.ReminderStatus;
 import jakarta.validation.Valid;
@@ -89,13 +90,21 @@ public final class PhaseTwoDtos {
             LocalDate actualDeliveryDate, DeliveryType deliveryType, int calfCount, String veterinarianName,
             String notes, List<CalfResponse> calves, Instant createdAt, Instant updatedAt) {}
 
-    public record ReminderRequest(@NotNull UUID animalUuid, @NotBlank @Size(max = 180) String title,
+    public record ReminderRequest(UUID animalUuid, @NotBlank @Size(max = 180) String title,
             @NotNull LocalDateTime dueAt, @NotNull ReminderCategory category,
-            @Size(max = 1500) String description, @NotNull ReminderPriority priority) {}
+            @Size(max = 1500) String description, @NotNull ReminderPriority priority,
+            ReminderFrequency frequency, Boolean enabled) {
+        public ReminderRequest(UUID animalUuid, String title, LocalDateTime dueAt,
+                ReminderCategory category, String description, ReminderPriority priority) {
+            this(animalUuid, title, dueAt, category, description, priority, ReminderFrequency.ONCE, Boolean.TRUE);
+        }
+    }
     public record ReminderStatusRequest(@NotNull ReminderStatus status) {}
+    public record ReminderEnabledRequest(boolean enabled) {}
     public record ReminderResponse(UUID uuid, UUID farmUuid, UUID animalUuid, String animalTag, String animalName,
             String title, LocalDateTime dueAt, ReminderCategory category, String description, ReminderStatus status,
-            ReminderPriority priority, boolean automatic, Instant createdAt, Instant updatedAt) {}
+            ReminderPriority priority, boolean automatic, Instant createdAt, Instant updatedAt,
+            ReminderFrequency frequency, boolean enabled) {}
     public record NotificationResponse(UUID uuid, boolean read, Instant createdAt, ReminderResponse reminder) {}
     public record UnreadCount(long unreadCount) {}
 }

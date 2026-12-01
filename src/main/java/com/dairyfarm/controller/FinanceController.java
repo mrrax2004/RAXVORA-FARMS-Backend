@@ -2,6 +2,7 @@ package com.dairyfarm.controller;
 
 import com.dairyfarm.dto.FinanceDtos;
 import com.dairyfarm.model.FinanceCategory;
+import com.dairyfarm.model.FinanceType;
 import com.dairyfarm.service.FinanceService;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
@@ -12,10 +13,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,13 +50,53 @@ public class FinanceController {
     @GetMapping("/transactions")
     public java.util.List<FinanceDtos.TransactionResponse> transactions(
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
-        return finance.transactions(from,to);
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) FinanceType type,
+            @RequestParam(required=false) UUID accountUuid,
+            @RequestParam(required=false) FinanceCategory category) {
+        return finance.transactions(from, to, type, accountUuid, category);
     }
     @PostMapping("/transactions")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
     public FinanceDtos.TransactionResponse createTransaction(@Valid @RequestBody FinanceDtos.TransactionRequest request) {
         return finance.createTransaction(request);
+    }
+    @PutMapping("/transactions/{uuid}")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
+    public FinanceDtos.TransactionResponse updateTransaction(@PathVariable UUID uuid,
+            @Valid @RequestBody FinanceDtos.TransactionRequest request) {
+        return finance.updateTransaction(uuid, request);
+    }
+    @DeleteMapping("/transactions/{uuid}")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
+    public ResponseEntity<Void> deleteTransaction(@PathVariable UUID uuid) {
+        finance.deleteTransaction(uuid);
+        return ResponseEntity.noContent().build();
+    }
+    @GetMapping("/ledgers/summary")
+    public java.util.List<FinanceDtos.LedgerSummaryResponse> ledgerSummaries(
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
+        return finance.ledgerSummaries(from, to);
+    }
+    @GetMapping("/statements/download")
+    public ResponseEntity<byte[]> downloadStatement(
+            @RequestParam(defaultValue="pdf") String format,
+            @RequestParam(defaultValue="ALL") String scope,
+            @RequestParam(required=false) UUID accountUuid,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
+        byte[] bytes = finance.exportStatement(format, scope, accountUuid, from, to);
+        boolean isXlsx = "xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format);
+        String ext = isXlsx ? "xlsx" : "pdf";
+        MediaType mediaType = isXlsx
+                ? MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                : MediaType.APPLICATION_PDF;
+        String filename = "finance-" + scope.toLowerCase() + "-" + from + "-to-" + to + "." + ext;
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .body(bytes);
     }
     @GetMapping("/recurring")
     public java.util.List<FinanceDtos.RecurringResponse> recurring() { return finance.recurring(); }

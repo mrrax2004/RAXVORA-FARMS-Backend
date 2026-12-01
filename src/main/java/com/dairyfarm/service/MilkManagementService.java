@@ -44,6 +44,8 @@ public class MilkManagementService {
     private final CurrentUserService currentUser;
     private final MilkStockService milkStock;
     private final TransactionNumberService transactionNumbers;
+    private final DocumentExportService exports;
+    private final ReminderService reminders;
     private final Clock clock;
 
     public MilkManagementService(MilkProductionRepository production, MilkProductionAuditRepository audits,
@@ -54,14 +56,15 @@ public class MilkManagementService {
             MilkBillAdjustmentRepository billAdjustments,
             AnimalRepository animals, FarmRepository farms,
             CustomerMilkRateRepository customerMilkRates, CurrentUserService currentUser,
-            MilkStockService milkStock, TransactionNumberService transactionNumbers, Clock clock) {
+            MilkStockService milkStock, TransactionNumberService transactionNumbers,
+            DocumentExportService exports, ReminderService reminders, Clock clock) {
         this.production = production; this.audits = audits; this.collections = collections;
         this.stockTransactions = stockTransactions; this.customers = customers; this.customerMilkRates = customerMilkRates;
         this.sales = sales; this.saleItems = saleItems;
         this.subscriptions = subscriptions; this.deliveries = deliveries; this.payments = payments;
         this.bills = bills; this.billItems = billItems; this.billAdjustments = billAdjustments; this.animals = animals;
         this.farms = farms; this.currentUser = currentUser; this.milkStock = milkStock;
-        this.transactionNumbers = transactionNumbers; this.clock = clock;
+        this.transactionNumbers = transactionNumbers; this.exports = exports; this.reminders = reminders; this.clock = clock;
     }
 
     @Transactional
@@ -531,7 +534,12 @@ public class MilkManagementService {
         MilkSubscription s=new MilkSubscription(); s.setFarm(farm); s.setCustomer(customer);
         s.setDailyQuantity(money(request.dailyQuantity())); s.setSession(request.session()); s.setStartDate(request.startDate());
         s.setEndDate(request.endDate()); s.setUnitPrice(selectedRate.rate()); s.setCreatedBy(currentUser.get());
-        return subscriptionResponse(subscriptions.save(s));
+        MilkSubscription savedSub = subscriptions.save(s);
+        reminders.notifyEvent(farm, "SUB_CREATED:" + savedSub.getUuid(),
+                "Subscription created: " + customer.getName(),
+                savedSub.getDailyQuantity() + " L (" + savedSub.getSession() + ") starting " + savedSub.getStartDate(),
+                ReminderCategory.SUBSCRIPTION_UPDATE, java.time.LocalDateTime.now(clock), ReminderPriority.NORMAL);
+        return subscriptionResponse(savedSub);
     }
     @Transactional
     public PhaseThreeDtos.SubscriptionResponse updateSubscription(UUID uuid, PhaseThreeDtos.SubscriptionRequest request) {
@@ -580,6 +588,15 @@ public class MilkManagementService {
             d.setTotalAmount(ZERO);
             d.setCustomerMilkRate(selectedRate.customerRate()); deliveries.save(d); created++;
         }
+        if (created > 0) {
+            Farm farmEntity = farms.findById(farmUuid).orElse(null);
+            if (farmEntity != null) {
+                reminders.notifyEvent(farmEntity, "DELIVERIES_DUE:" + date,
+                        "Subscription deliveries scheduled (" + created + ")",
+                        created + " active subscription deliveries ready for " + date,
+                        ReminderCategory.SUBSCRIPTION_DELIVERY, date.atTime(6, 0), ReminderPriority.HIGH);
+            }
+        }
         return created;
     }
     @Scheduled(cron="0 5 0 * * *", zone="${app.farm.time-zone}")
@@ -597,16 +614,23 @@ public class MilkManagementService {
     public PhaseThreeDtos.DeliveryResponse updateDelivery(UUID uuid,PhaseThreeDtos.DeliveryUpdate request) {
         Farm farm=lockFarm();
         MilkDelivery d=deliveries.findByUuidAndFarm_Uuid(uuid,farm.getUuid()).orElseThrow(()->new NotFoundException("Delivery not found."));
-        if(d.getStatus()!=MilkDeliveryStatus.PENDING && d.getStatus()!=MilkDeliveryStatus.PARTIAL)
-            throw new ConflictException("Only pending or partially delivered orders can be updated.");
-        if(request.deliveredQuantity().compareTo(d.getScheduledQuantity())>0) throw new IllegalArgumentException("Delivered quantity cannot exceed the scheduled amount.");
+        if (billItems.existsByDelivery_Uuid(d.getUuid())) {
+            throw new ConflictException("A delivery included in a generated bill cannot be modified.");
+        }
+        boolean alreadyFinalized = d.getStatus() == MilkDeliveryStatus.DELIVERED
+                || d.getStatus() == MilkDeliveryStatus.NOT_DELIVERED
+                || d.getStatus() == MilkDeliveryStatus.CANCELLED;
+        if (alreadyFinalized && currentUser.get().getRoles().stream().noneMatch(r -> r.getName() == UserRole.ADMIN || r.getName() == UserRole.MANAGER)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only administrators or managers can edit an already finalized delivery.");
+        }
         if(request.status()==MilkDeliveryStatus.PARTIAL && (request.deliveredQuantity().signum()==0
                 || request.deliveredQuantity().compareTo(d.getScheduledQuantity())>=0))
             throw new IllegalArgumentException("A partial delivery must be greater than zero and less than scheduled quantity.");
-        if(request.status()==MilkDeliveryStatus.DELIVERED && request.deliveredQuantity().compareTo(d.getScheduledQuantity())!=0)
-            throw new IllegalArgumentException("Delivered quantity must match the scheduled quantity.");
-        if(request.status()==MilkDeliveryStatus.CANCELLED && (d.getStatus()!=MilkDeliveryStatus.PENDING || request.deliveredQuantity().signum()!=0))
-            throw new IllegalArgumentException("Only a pending, undelivered order can be cancelled.");
+        if(request.status()==MilkDeliveryStatus.DELIVERED && request.deliveredQuantity().signum()<=0)
+            throw new IllegalArgumentException("Delivered quantity must be greater than zero.");
+        if((request.status()==MilkDeliveryStatus.NOT_DELIVERED || request.status()==MilkDeliveryStatus.CANCELLED)
+                && request.deliveredQuantity().signum()!=0)
+            throw new IllegalArgumentException("Actual quantity must be zero when marking Not Delivered or Cancelled.");
         BigDecimal qty=money(request.deliveredQuantity());
         BigDecimal delta=qty.subtract(d.getDeliveredQuantity());
         if(delta.signum()>0 && stockTransactions.stock(farm.getUuid()).compareTo(delta)<0) throw new ConflictException("Insufficient milk stock for delivery.");
@@ -614,8 +638,38 @@ public class MilkManagementService {
         d.setTotalAmount(money(qty.multiply(d.getUnitPrice())));
         if(delta.signum()>0) stock(farm,MilkStockTransactionType.USED,delta.negate(),null,null,d,"Subscription delivery");
         if(delta.signum()<0) stock(farm,MilkStockTransactionType.CORRECTION,delta.negate(),null,null,d,"Delivery quantity correction");
-        if(qty.signum()>0) d.setDeliveredBy(currentUser.get());
+        d.setDeliveredBy(currentUser.get());
         return deliveryResponse(deliveries.save(d));
+    }
+
+    @Transactional
+    public PhaseThreeDtos.DeliveryResponse upsertMobileDelivery(UUID subscriptionUuid, UUID deliveryUuid,
+            LocalDate date, MilkDeliveryStatus status, BigDecimal deliveredQuantity, String notes) {
+        Farm farm = lockFarm();
+        MilkDelivery d = null;
+        if (deliveryUuid != null) {
+            d = deliveries.findByUuidAndFarm_Uuid(deliveryUuid, farm.getUuid()).orElse(null);
+        }
+        if (d == null && subscriptionUuid != null && date != null) {
+            d = deliveries.findByFarm_UuidAndSubscription_UuidAndDeliveryDate(farm.getUuid(), subscriptionUuid, date).orElse(null);
+            if (d == null) {
+                MilkSubscription s = subscriptions.findByUuidAndFarm_Uuid(subscriptionUuid, farm.getUuid())
+                        .orElseThrow(() -> new NotFoundException("Subscription not found in this farm."));
+                d = new MilkDelivery();
+                d.setFarm(farm);
+                d.setSubscription(s);
+                d.setDeliveryDate(date);
+                d.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.DLV, date));
+                RateSelection selectedRate = selectRate(s.getCustomer(), date);
+                d.setScheduledQuantity(s.getDailyQuantity());
+                d.setUnitPrice(selectedRate.rate());
+                d.setTotalAmount(ZERO);
+                d.setCustomerMilkRate(selectedRate.customerRate());
+                d = deliveries.save(d);
+            }
+        }
+        if (d == null) throw new NotFoundException("Delivery record not found.");
+        return updateDelivery(d.getUuid(), new PhaseThreeDtos.DeliveryUpdate(status, deliveredQuantity, notes));
     }
 
     @Transactional(readOnly = true)
@@ -702,7 +756,188 @@ public class MilkManagementService {
         payment.setPaymentDate(date); payment.setAmount(amount); payment.setMethod(method);
         payment.setReceivedBy(currentUser.get()); payment.setNotes(notes);
         payment.setTransactionReference(reference==null||reference.isBlank()?null:reference.trim());
-        return payments.save(payment);
+        CustomerPayment saved = payments.save(payment);
+        reminders.notifyEvent(farm, "CUST_PAYMENT:" + saved.getUuid(),
+                "Payment received: " + customer.getName(),
+                "Rs. " + amount + " via " + method + (sale != null ? " · Invoice " + sale.getInvoiceNumber() : bill != null ? " · Bill " + bill.getInvoiceNumber() : ""),
+                ReminderCategory.CUSTOMER_PAYMENT, date.atTime(9, 0), ReminderPriority.NORMAL);
+        return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportSaleInvoice(UUID uuid, String format) {
+        MilkSale sale = sales.findByUuidAndFarm_Uuid(uuid, farmUuid())
+                .orElseThrow(() -> new NotFoundException("Invoice not found."));
+        PhaseThreeDtos.SaleResponse dto = saleResponse(sale);
+        Farm farm = sale.getFarm();
+        Customer customer = sale.getCustomer();
+        List<String> meta = new ArrayList<>();
+        meta.add(formatFarmDetails(farm));
+        meta.add("Invoice No: " + dto.invoiceNumber() + " | Sale No: " + (dto.transactionNumber() == null ? "-" : dto.transactionNumber()));
+        meta.add("Invoice Date: " + dto.saleDate() + (dto.saleTime() != null ? " " + dto.saleTime() : "") + " | Status: " + dto.paymentStatus());
+        meta.add("Customer: " + customer.getName()
+                + (customer.getMobileNumber() != null ? " | Ph: " + customer.getMobileNumber() : "")
+                + (customer.getAddress() != null ? " | Addr: " + customer.getAddress() : ""));
+        if ("xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format)) {
+            return exports.buildXlsx(dto.invoiceNumber(), meta,
+                    List.of("Invoice No", "Date", "Customer", "Qty (L)", "Rate (INR/L)", "Discount", "Total Amount", "Paid Amount", "Pending Amount", "Status"),
+                    List.of(List.of(dto.invoiceNumber(), dto.saleDate().toString(), dto.customerName(),
+                            dto.quantity(), dto.unitPrice(), dto.discount(), dto.totalAmount(),
+                            dto.paidAmount(), dto.outstandingBalance(), dto.paymentStatus().name())));
+        }
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"Item", "Quantity (L)", "Rate/L", "Discount", "Total", "Paid", "Pending"});
+        rows.add(new String[]{"Fresh Milk", DocumentExportService.num(dto.quantity()),
+                DocumentExportService.num(dto.unitPrice()), DocumentExportService.num(dto.discount()),
+                DocumentExportService.num(dto.totalAmount()), DocumentExportService.num(dto.paidAmount()),
+                DocumentExportService.num(dto.outstandingBalance())});
+        List<String> footer = List.of(
+                "Payment Status: " + dto.paymentStatus() + " (" + dto.paymentMethod() + ")",
+                "Total Amount: " + DocumentExportService.money(dto.totalAmount()),
+                "Paid Amount: " + DocumentExportService.money(dto.paidAmount()),
+                "TOTAL PENDING AMOUNT: " + DocumentExportService.money(dto.outstandingBalance())
+        );
+        return exports.buildPdf("MILK SALES INVOICE", farm.getName() + " | " + dto.invoiceNumber(),
+                meta, rows, footer, new float[]{110f, 65f, 65f, 65f, 70f, 70f, 78f});
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportSalesBulk(LocalDate from, LocalDate to, UUID customerUuid, String format) {
+        range(from, to);
+        UUID farmId = farmUuid();
+        Farm farm = farms.findById(farmId).orElseThrow(() -> new NotFoundException("Farm not found."));
+        List<PhaseThreeDtos.SaleResponse> list = sales.findAllByFarm_UuidAndSaleDateBetweenOrderBySaleDateAsc(farmId, from, to)
+                .stream().filter(s -> customerUuid == null || s.getCustomer().getUuid().equals(customerUuid))
+                .map(this::saleResponse).toList();
+        BigDecimal totalQty = list.stream().map(PhaseThreeDtos.SaleResponse::quantity).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalAmt = list.stream().map(PhaseThreeDtos.SaleResponse::totalAmount).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalPaid = list.stream().map(PhaseThreeDtos.SaleResponse::paidAmount).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalPending = list.stream().map(PhaseThreeDtos.SaleResponse::outstandingBalance).reduce(ZERO, BigDecimal::add);
+        List<String> meta = List.of(formatFarmDetails(farm), "Bulk Sales Invoices | Period: " + from + " to " + to + " | Invoices: " + list.size());
+        if ("xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format)) {
+            List<List<Object>> sheetRows = new ArrayList<>();
+            for (PhaseThreeDtos.SaleResponse s : list) {
+                sheetRows.add(List.of(s.invoiceNumber(), s.saleDate().toString(), s.customerName(),
+                        s.quantity(), s.unitPrice(), s.discount(), s.totalAmount(), s.paidAmount(),
+                        s.outstandingBalance(), s.paymentStatus().name()));
+            }
+            sheetRows.add(List.of("TOTALS", "", "", totalQty, "", "", totalAmt, totalPaid, totalPending, ""));
+            return exports.buildXlsx("Sales Invoices", meta,
+                    List.of("Invoice No", "Date", "Customer", "Qty (L)", "Rate", "Discount", "Total", "Paid", "Pending", "Status"),
+                    sheetRows);
+        }
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"Invoice", "Date", "Customer", "Qty (L)", "Rate", "Total", "Paid", "Pending", "Status"});
+        for (PhaseThreeDtos.SaleResponse s : list) {
+            rows.add(new String[]{s.invoiceNumber(), s.saleDate().toString(), s.customerName(),
+                    DocumentExportService.num(s.quantity()), DocumentExportService.num(s.unitPrice()),
+                    DocumentExportService.num(s.totalAmount()), DocumentExportService.num(s.paidAmount()),
+                    DocumentExportService.num(s.outstandingBalance()), s.paymentStatus().name()});
+        }
+        List<String> footer = List.of(
+                "Total Quantity: " + DocumentExportService.num(totalQty) + " L",
+                "Total Billed: " + DocumentExportService.money(totalAmt) + " | Paid: " + DocumentExportService.money(totalPaid),
+                "TOTAL PENDING: " + DocumentExportService.money(totalPending)
+        );
+        return exports.buildPdf("MILK SALES INVOICES (BULK)", farm.getName() + " | " + from + " to " + to,
+                meta, rows, footer, new float[]{76f, 56f, 92f, 44f, 44f, 54f, 52f, 54f, 50f});
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportMilkBill(UUID uuid, String format) {
+        MilkBill bill = bills.findByUuidAndFarm_Uuid(uuid, farmUuid())
+                .orElseThrow(() -> new NotFoundException("Milk bill not found."));
+        PhaseThreeDtos.MilkBillResponse dto = milkBillResponse(bill);
+        Farm farm = bill.getFarm();
+        Customer customer = bill.getCustomer();
+        List<String> meta = new ArrayList<>();
+        meta.add(formatFarmDetails(farm));
+        meta.add("Bill No: " + dto.invoiceNumber() + " | Billing Frequency: " + dto.billingFrequency());
+        meta.add("Billing Period: " + dto.periodStart() + " to " + dto.periodEnd() + " | Status: " + dto.paymentStatus());
+        meta.add("Customer: " + customer.getName()
+                + (customer.getMobileNumber() != null ? " | Ph: " + customer.getMobileNumber() : "")
+                + (customer.getAddress() != null ? " | Addr: " + customer.getAddress() : ""));
+        if ("xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format)) {
+            List<List<Object>> sheetRows = new ArrayList<>();
+            for (PhaseThreeDtos.MilkBillItemResponse item : dto.items()) {
+                sheetRows.add(List.of(dto.invoiceNumber(), item.deliveryDate().toString(), item.session().name(),
+                        item.quantity(), item.unitPrice(), item.amount()));
+            }
+            sheetRows.add(List.of("SUMMARY", dto.periodStart() + " to " + dto.periodEnd(), "",
+                    dto.totalQuantity(), "", dto.amountDue()));
+            sheetRows.add(List.of("Paid: " + dto.paidAmount(), "Pending: " + dto.outstandingBalance(),
+                    "Status: " + dto.paymentStatus(), "", "", ""));
+            return exports.buildXlsx(dto.invoiceNumber(), meta,
+                    List.of("Bill No", "Delivery Date", "Session", "Quantity (L)", "Rate (INR/L)", "Amount (INR)"),
+                    sheetRows);
+        }
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"Delivery Date", "Session", "Quantity (L)", "Rate (INR/L)", "Amount (INR)"});
+        for (PhaseThreeDtos.MilkBillItemResponse item : dto.items()) {
+            rows.add(new String[]{item.deliveryDate().toString(), item.session().name(),
+                    DocumentExportService.num(item.quantity()), DocumentExportService.num(item.unitPrice()),
+                    DocumentExportService.num(item.amount())});
+        }
+        List<String> footer = List.of(
+                "Total Milk Quantity: " + DocumentExportService.num(dto.totalQuantity()) + " L | Subtotal: " + DocumentExportService.money(dto.totalAmount()),
+                "Adjustments: " + DocumentExportService.money(dto.adjustmentAmount()) + " | Previous Balance: " + DocumentExportService.money(dto.previousOutstanding()),
+                "Total Bill Amount: " + DocumentExportService.money(dto.amountDue()) + " | Paid: " + DocumentExportService.money(dto.paidAmount()),
+                "TOTAL PENDING AMOUNT: " + DocumentExportService.money(dto.outstandingBalance()) + " (" + dto.paymentStatus() + ")"
+        );
+        return exports.buildPdf("SUBSCRIPTION MILK BILL", farm.getName() + " | " + dto.invoiceNumber(),
+                meta, rows, footer, new float[]{110f, 95f, 100f, 105f, 113f});
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportMilkBillsBulk(LocalDate from, LocalDate to, UUID customerUuid, String format) {
+        range(from, to);
+        UUID farmId = farmUuid();
+        Farm farm = farms.findById(farmId).orElseThrow(() -> new NotFoundException("Farm not found."));
+        List<PhaseThreeDtos.MilkBillResponse> list = (customerUuid == null
+                ? bills.findAllByFarm_UuidAndPeriodStartGreaterThanEqualAndPeriodEndLessThanEqual(farmId, from, to, PageRequest.of(0, 500, Sort.by(Sort.Direction.ASC, "periodStart")))
+                : bills.findAllByFarm_UuidAndCustomer_UuidAndPeriodStartGreaterThanEqualAndPeriodEndLessThanEqual(farmId, customerUuid, from, to, PageRequest.of(0, 500, Sort.by(Sort.Direction.ASC, "periodStart"))))
+                .getContent().stream().map(this::milkBillResponse).toList();
+        BigDecimal totalQty = list.stream().map(PhaseThreeDtos.MilkBillResponse::totalQuantity).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalDue = list.stream().map(PhaseThreeDtos.MilkBillResponse::amountDue).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalPaid = list.stream().map(PhaseThreeDtos.MilkBillResponse::paidAmount).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalPending = list.stream().map(PhaseThreeDtos.MilkBillResponse::outstandingBalance).reduce(ZERO, BigDecimal::add);
+        List<String> meta = List.of(formatFarmDetails(farm), "Bulk Subscription Bills | Period: " + from + " to " + to + " | Bills: " + list.size());
+        if ("xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format)) {
+            List<List<Object>> sheetRows = new ArrayList<>();
+            for (PhaseThreeDtos.MilkBillResponse b : list) {
+                sheetRows.add(List.of(b.invoiceNumber(), b.customerName(), b.periodStart() + " to " + b.periodEnd(),
+                        b.totalQuantity(), b.totalAmount(), b.adjustmentAmount(), b.amountDue(),
+                        b.paidAmount(), b.outstandingBalance(), b.paymentStatus().name()));
+            }
+            sheetRows.add(List.of("TOTALS", "", "", totalQty, "", "", totalDue, totalPaid, totalPending, ""));
+            return exports.buildXlsx("Subscription Bills", meta,
+                    List.of("Bill No", "Customer", "Period", "Qty (L)", "Subtotal", "Adjustments", "Total Bill", "Paid", "Pending", "Status"),
+                    sheetRows);
+        }
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"Bill No", "Customer", "Period", "Qty (L)", "Total Bill", "Paid", "Pending", "Status"});
+        for (PhaseThreeDtos.MilkBillResponse b : list) {
+            rows.add(new String[]{b.invoiceNumber(), b.customerName(), b.periodStart() + ".." + b.periodEnd(),
+                    DocumentExportService.num(b.totalQuantity()), DocumentExportService.num(b.amountDue()),
+                    DocumentExportService.num(b.paidAmount()), DocumentExportService.num(b.outstandingBalance()),
+                    b.paymentStatus().name()});
+        }
+        List<String> footer = List.of(
+                "Total Quantity: " + DocumentExportService.num(totalQty) + " L",
+                "Total Bill Amount: " + DocumentExportService.money(totalDue) + " | Paid: " + DocumentExportService.money(totalPaid),
+                "TOTAL PENDING: " + DocumentExportService.money(totalPending)
+        );
+        return exports.buildPdf("SUBSCRIPTION BILLS (BULK)", farm.getName() + " | " + from + " to " + to,
+                meta, rows, footer, new float[]{74f, 88f, 96f, 44f, 56f, 54f, 56f, 54f});
+    }
+
+    private static String formatFarmDetails(Farm farm) {
+        StringBuilder sb = new StringBuilder(farm.getName());
+        if (farm.getOwnerName() != null && !farm.getOwnerName().isBlank()) sb.append(" | Owner: ").append(farm.getOwnerName());
+        if (farm.getPhone() != null && !farm.getPhone().isBlank()) sb.append(" | Ph: ").append(farm.getPhone());
+        if (farm.getAddress() != null && !farm.getAddress().isBlank()) sb.append(" | ").append(farm.getAddress());
+        if (farm.getCity() != null && !farm.getCity().isBlank()) sb.append(", ").append(farm.getCity());
+        return sb.toString();
     }
     private String stock(Farm farm,MilkStockTransactionType type,BigDecimal change,MilkCollection collection,MilkSale sale,
                        MilkDelivery delivery,String note) {
@@ -845,6 +1080,9 @@ public class MilkManagementService {
     private static PhaseThreeDtos.DeliveryResponse deliveryResponse(MilkDelivery d) {
         return new PhaseThreeDtos.DeliveryResponse(d.getUuid(),d.getSubscription().getUuid(),d.getSubscription().getCustomer().getUuid(),
                 d.getSubscription().getCustomer().getName(),d.getDeliveryDate(),d.getScheduledQuantity(),d.getDeliveredQuantity(),
-                d.getStatus(),d.getNotes(),d.getUnitPrice(),d.getTotalAmount(),d.getTransactionNumber());
+                d.getStatus(),d.getNotes(),d.getUnitPrice(),d.getTotalAmount(),d.getTransactionNumber(),
+                d.getSubscription().getCustomer().getMobileNumber(), d.getSubscription().getSession(),
+                d.getDeliveredBy() == null ? null : d.getDeliveredBy().getFullName(),
+                d.getUpdatedAt() != null ? d.getUpdatedAt() : d.getCreatedAt());
     }
 }

@@ -43,5 +43,8 @@ public final class FinanceDtos {
     public record SummaryResponse(BigDecimal income, BigDecimal expenses, BigDecimal operatingResult,
             BigDecimal customerReceivables, BigDecimal aavinReceivables, BigDecimal supplierPayables,
             BigDecimal accountBalances) {}
+    public record LedgerSummaryResponse(UUID uuid, String name, FinanceAccountType type,
+            BigDecimal openingBalance, BigDecimal totalIncome, BigDecimal totalExpense,
+            BigDecimal currentBalance, long transactionCount, boolean active) {}
     public record GenerationResponse(int generated, LocalDate generatedThrough) {}
 }

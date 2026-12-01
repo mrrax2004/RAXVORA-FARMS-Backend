@@ -261,7 +261,7 @@ class MobileSyncApiTest {
         mvc.perform(get("/api/mobile/dashboard").header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.todaySold").value(7))
                 .andExpect(jsonPath("$.todayCompanySupply").value(8))
-                .andExpect(jsonPath("$.pendingRateVerification").value(1))
+                .andExpect(jsonPath("$.pendingRateVerification").value(0))
                 .andExpect(jsonPath("$.companySupplyValue").value(148.5))
                 .andExpect(jsonPath("$.cashCollected").value(260))
                 .andExpect(jsonPath("$.creditSales").value(66))

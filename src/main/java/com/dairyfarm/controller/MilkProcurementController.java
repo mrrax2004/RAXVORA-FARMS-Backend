@@ -73,9 +73,12 @@ public class MilkProcurementController {
     public Page<MilkProcurementDtos.SupplyResponse> supplies(
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(required=false) UUID buyerUuid,@RequestParam(defaultValue="0") int page,
+            @RequestParam(required=false) UUID buyerUuid,
+            @RequestParam(required=false) UUID companyUuid,
+            @RequestParam(required=false) com.dairyfarm.model.AavinSession session,
+            @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="20") int size) {
-        return procurement.supplies(from,to,buyerUuid,page,size);
+        return procurement.supplies(from, to, buyerUuid, companyUuid, session, page, size);
     }
     @GetMapping("/supplies/{uuid}")
     public MilkProcurementDtos.SupplyResponse supply(@PathVariable UUID uuid) { return procurement.supply(uuid); }

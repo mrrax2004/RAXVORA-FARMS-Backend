@@ -100,7 +100,8 @@ public final class PhaseThreeDtos {
     public record DeliveryResponse(UUID uuid, UUID subscriptionUuid, UUID customerUuid, String customerName,
             LocalDate deliveryDate, BigDecimal scheduledQuantity, BigDecimal deliveredQuantity,
             MilkDeliveryStatus status, String notes, BigDecimal unitPrice, BigDecimal totalAmount,
-            String transactionNumber) {}
+            String transactionNumber, String customerMobileNumber, MilkingSession session,
+            String deliveredBy, Instant recordedAt) {}
     public record PaymentRequest(@NotNull UUID customerUuid, UUID saleUuid, @NotNull LocalDate paymentDate,
             @NotNull @Positive @Digits(integer=10, fraction=2) BigDecimal amount, @NotNull PaymentMethod method,
             @Size(max=160) String transactionReference, @Size(max=1000) String notes, UUID billUuid) {}

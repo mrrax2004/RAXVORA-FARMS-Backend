@@ -31,6 +31,8 @@ public class FinanceService {
     private final AavinSettlementRepository settlements;
     private final AavinPaymentRepository aavinPayments;
     private final TransactionNumberService transactionNumbers;
+    private final DocumentExportService exports;
+    private final ReminderService reminders;
     private final Clock clock;
 
     public FinanceService(FinanceAccountRepository accounts, FinanceTransactionRepository transactions,
@@ -38,11 +40,12 @@ public class FinanceService {
             MilkSaleRepository sales, CustomerPaymentRepository customerPayments, MilkBillRepository milkBills,
             FeedPurchaseRepository purchases,
             AavinSettlementRepository settlements, AavinPaymentRepository aavinPayments,
-            TransactionNumberService transactionNumbers, Clock clock) {
+            TransactionNumberService transactionNumbers, DocumentExportService exports,
+            ReminderService reminders, Clock clock) {
         this.accounts=accounts; this.transactions=transactions; this.templates=templates; this.farms=farms;
         this.currentUser=currentUser; this.sales=sales; this.customerPayments=customerPayments; this.milkBills=milkBills;
         this.purchases=purchases; this.settlements=settlements; this.aavinPayments=aavinPayments;
-        this.transactionNumbers=transactionNumbers; this.clock=clock;
+        this.transactionNumbers=transactionNumbers; this.exports=exports; this.reminders=reminders; this.clock=clock;
     }
 
     @Transactional(readOnly=true)
@@ -71,9 +74,19 @@ public class FinanceService {
 
     @Transactional(readOnly=true)
     public List<FinanceDtos.TransactionResponse> transactions(LocalDate from,LocalDate to) {
+        return transactions(from, to, null, null, null);
+    }
+
+    @Transactional(readOnly=true)
+    public List<FinanceDtos.TransactionResponse> transactions(LocalDate from, LocalDate to,
+            FinanceType type, UUID accountUuid, FinanceCategory category) {
         validateRange(from,to);
         return transactions.findAllByFarm_UuidAndDateBetweenOrderByDateDescCreatedAtDesc(farmUuid(),from,to)
-                .stream().map(this::transactionResponse).toList();
+                .stream()
+                .filter(row -> type == null || row.getType() == type)
+                .filter(row -> accountUuid == null || row.getAccount().getUuid().equals(accountUuid))
+                .filter(row -> category == null || row.getCategory() == category)
+                .map(this::transactionResponse).toList();
     }
 
     @Transactional
@@ -88,7 +101,147 @@ public class FinanceService {
         row.setType(request.type()); row.setCategory(request.category()); row.setDate(request.date());
         row.setAmount(money(request.amount())); row.setDescription(request.description().trim());
         row.setNotes(clean(request.notes())); row.setRecordedBy(currentUser.get());
-        return transactionResponse(transactions.save(row));
+        FinanceTransaction saved = transactions.save(row);
+        reminders.notifyEvent(farm, "FINANCE_TX:" + saved.getUuid(),
+                "Finance " + saved.getType().name().toLowerCase() + " recorded",
+                saved.getDescription() + " · Rs. " + saved.getAmount() + " (" + account.getName() + ")",
+                ReminderCategory.FINANCE_UPDATE, java.time.LocalDateTime.now(clock), ReminderPriority.NORMAL);
+        return transactionResponse(saved);
+    }
+
+    @Transactional
+    public FinanceDtos.TransactionResponse updateTransaction(UUID uuid, FinanceDtos.TransactionRequest request) {
+        requireFinanceRole(); Farm farm = lockedFarm();
+        FinanceTransaction row = transactions.findByUuidAndFarm_Uuid(uuid, farm.getUuid())
+                .orElseThrow(() -> new NotFoundException("Finance transaction not found in this farm."));
+        FinanceAccount account = account(request.accountUuid());
+        validateCategory(request.type(), request.category());
+        if (!account.isStatus()) throw new IllegalArgumentException("Select an active finance account.");
+        if (request.date().isAfter(today())) throw new IllegalArgumentException("Finance transaction date cannot be in the future.");
+        if (request.type() == FinanceType.INCOME && row.getTransactionNumber() == null) {
+            row.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, request.date()));
+        }
+        row.setAccount(account);
+        row.setType(request.type());
+        row.setCategory(request.category());
+        row.setDate(request.date());
+        row.setAmount(money(request.amount()));
+        row.setDescription(request.description().trim());
+        row.setNotes(clean(request.notes()));
+        FinanceTransaction saved = transactions.save(row);
+        return transactionResponse(saved);
+    }
+
+    @Transactional
+    public void deleteTransaction(UUID uuid) {
+        requireFinanceRole(); Farm farm = lockedFarm();
+        FinanceTransaction row = transactions.findByUuidAndFarm_Uuid(uuid, farm.getUuid())
+                .orElseThrow(() -> new NotFoundException("Finance transaction not found in this farm."));
+        transactions.delete(row);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceDtos.LedgerSummaryResponse> ledgerSummaries(LocalDate from, LocalDate to) {
+        if (from != null || to != null) validateRange(from, to);
+        UUID farm = farmUuid();
+        List<FinanceAccount> farmAccounts = accounts.findAllByFarm_UuidOrderByNameAsc(farm);
+        List<FinanceDtos.LedgerSummaryResponse> summaries = new ArrayList<>();
+        for (FinanceAccount account : farmAccounts) {
+            List<FinanceTransaction> accountRows = (from != null && to != null)
+                    ? transactions.findAllByFarm_UuidAndAccount_UuidAndDateBetween(farm, account.getUuid(), from, to)
+                    : transactions.findAllByFarm_UuidAndAccount_Uuid(farm, account.getUuid());
+            BigDecimal totalIncome = ZERO;
+            BigDecimal totalExpense = ZERO;
+            for (FinanceTransaction tx : accountRows) {
+                if (tx.getType() == FinanceType.INCOME) totalIncome = totalIncome.add(tx.getAmount());
+                else totalExpense = totalExpense.add(tx.getAmount());
+            }
+            summaries.add(new FinanceDtos.LedgerSummaryResponse(
+                    account.getUuid(), account.getName(), account.getType(),
+                    money(account.getOpeningBalance()), money(totalIncome), money(totalExpense),
+                    accountBalance(account), accountRows.size(), account.isStatus()));
+        }
+        return summaries;
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportStatement(String format, String scope, UUID accountUuid, LocalDate from, LocalDate to) {
+        validateRange(from, to);
+        UUID farmId = farmUuid();
+        Farm farm = farms.findById(farmId).orElseThrow(() -> new NotFoundException("Farm not found."));
+        String normalizedScope = scope == null || scope.isBlank() ? "ALL" : scope.trim().toUpperCase();
+        FinanceAccount ledger = accountUuid == null ? null : account(accountUuid);
+
+        List<FinanceDtos.ReportRow> rows;
+        if (ledger != null || "LEDGER".equals(normalizedScope)) {
+            if (ledger == null) throw new IllegalArgumentException("Select a ledger account for a ledger statement.");
+            rows = transactions.findAllByFarm_UuidAndAccount_UuidAndDateBetween(farmId, ledger.getUuid(), from, to)
+                    .stream()
+                    .sorted((a, b) -> b.getDate().compareTo(a.getDate()))
+                    .map(row -> new FinanceDtos.ReportRow(
+                            row.getDate(), row.getType().name(), row.getCategory().name(),
+                            row.getDescription(), ledger.getName(),
+                            row.getType() == FinanceType.INCOME ? row.getAmount() : ZERO,
+                            row.getType() == FinanceType.EXPENSE ? row.getAmount() : ZERO,
+                            row.getRecurringTemplate() == null ? "MANUAL" : "RECURRING"))
+                    .toList();
+        } else {
+            rows = report(from, to).stream().filter(r -> switch (normalizedScope) {
+                case "INCOME" -> "INCOME".equals(r.type());
+                case "EXPENSE" -> "EXPENSE".equals(r.type());
+                default -> true;
+            }).toList();
+        }
+
+        BigDecimal totalIncome = rows.stream().map(FinanceDtos.ReportRow::income).reduce(ZERO, BigDecimal::add);
+        BigDecimal totalExpense = rows.stream().map(FinanceDtos.ReportRow::expense).reduce(ZERO, BigDecimal::add);
+        BigDecimal netBalance = money(totalIncome.subtract(totalExpense));
+
+        String title = ledger != null ? "LEDGER STATEMENT - " + ledger.getName()
+                : switch (normalizedScope) {
+                    case "INCOME" -> "INCOME STATEMENT";
+                    case "EXPENSE" -> "EXPENSE STATEMENT";
+                    default -> "COMBINED INCOME & EXPENSE STATEMENT";
+                };
+        String subtitle = farm.getName() + " | Period: " + from + " to " + to;
+        List<String> meta = new ArrayList<>();
+        meta.add("Farm: " + farm.getName() + (farm.getOwnerName() != null ? " (Owner: " + farm.getOwnerName() + ")" : ""));
+        if (ledger != null) {
+            meta.add("Ledger: " + ledger.getName() + " (" + ledger.getType() + ") | Current Balance: " + DocumentExportService.money(accountBalance(ledger)));
+        }
+        meta.add("Date Range: " + from + " to " + to + " | Records: " + rows.size());
+
+        if ("xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format)) {
+            List<String> headers = List.of("Date", "Type", "Category", "Description", "Ledger / Account", "Income (INR)", "Expense (INR)", "Source");
+            List<List<Object>> sheetRows = new ArrayList<>();
+            for (FinanceDtos.ReportRow r : rows) {
+                sheetRows.add(List.of(r.date().toString(), r.type(), r.category(), r.description(),
+                        r.account() == null ? "-" : r.account(), r.income(), r.expense(), r.source()));
+            }
+            sheetRows.add(List.of("", "", "", "TOTALS", "", money(totalIncome), money(totalExpense), "Net: " + netBalance.toPlainString()));
+            return exports.buildXlsx(ledger != null ? ledger.getName() : normalizedScope, meta, headers, sheetRows);
+        }
+
+        List<String[]> tableRows = new ArrayList<>();
+        tableRows.add(new String[]{"Date", "Type", "Category", "Description", "Ledger", "Income", "Expense"});
+        for (FinanceDtos.ReportRow r : rows) {
+            tableRows.add(new String[]{
+                    r.date().toString(),
+                    r.type(),
+                    r.category(),
+                    r.description(),
+                    r.account() == null ? "-" : r.account(),
+                    r.income().signum() > 0 ? DocumentExportService.num(r.income()) : "-",
+                    r.expense().signum() > 0 ? DocumentExportService.num(r.expense()) : "-"
+            });
+        }
+        List<String> footer = List.of(
+                "Total Income: " + DocumentExportService.money(totalIncome),
+                "Total Expense: " + DocumentExportService.money(totalExpense),
+                "TOTAL NET BALANCE: " + DocumentExportService.money(netBalance)
+        );
+        return exports.buildPdf(title, subtitle, meta, tableRows, footer,
+                new float[]{64f, 52f, 88f, 138f, 70f, 55f, 56f});
     }
 
     @Transactional(readOnly=true)

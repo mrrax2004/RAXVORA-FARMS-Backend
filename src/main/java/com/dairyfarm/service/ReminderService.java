@@ -9,8 +9,10 @@ import com.dairyfarm.model.Farm;
 import com.dairyfarm.model.InAppNotification;
 import com.dairyfarm.model.Reminder;
 import com.dairyfarm.model.ReminderCategory;
+import com.dairyfarm.model.ReminderFrequency;
 import com.dairyfarm.model.ReminderPriority;
 import com.dairyfarm.model.ReminderStatus;
+import jakarta.persistence.criteria.JoinType;
 import com.dairyfarm.repository.AnimalRepository;
 import com.dairyfarm.repository.FarmRepository;
 import com.dairyfarm.repository.NotificationRepository;
@@ -95,21 +97,45 @@ public class ReminderService {
     }
 
     @Transactional
+    public void notifyEvent(Farm farm, String sourceKey, String title, String description,
+                            ReminderCategory category, LocalDateTime dueAt, ReminderPriority priority) {
+        if (farm == null || sourceKey == null || sourceKey.isBlank()) return;
+        Reminder reminder = reminders.findByFarm_UuidAndSourceKey(farm.getUuid(), sourceKey).orElseGet(Reminder::new);
+        boolean created = reminder.getUuid() == null;
+        reminder.setFarm(farm);
+        reminder.setAnimal(null);
+        reminder.setSourceKey(sourceKey);
+        reminder.setAutomatic(true);
+        reminder.setTitle(title);
+        reminder.setDueAt(dueAt == null ? LocalDateTime.now(clock) : dueAt);
+        reminder.setCategory(category);
+        reminder.setDescription(description);
+        reminder.setPriority(priority == null ? ReminderPriority.NORMAL : priority);
+        reminder.setFrequency(ReminderFrequency.ONCE);
+        reminder.setEnabled(true);
+        if (created) reminder.setStatus(ReminderStatus.PENDING);
+        reminders.saveAndFlush(reminder);
+        notifyFarmUsers(farm, reminder);
+    }
+
+    @Transactional
     public PhaseTwoDtos.ReminderResponse create(PhaseTwoDtos.ReminderRequest request) {
         if (request.dueAt().toLocalDate().isBefore(today()))
             throw new IllegalArgumentException("Reminder due date cannot be in the past.");
         Reminder reminder = new Reminder();
         reminder.setFarm(farm(currentUser.farmUuid()));
-        reminder.setAnimal(animal(request.animalUuid()));
+        reminder.setAnimal(request.animalUuid() == null ? null : animal(request.animalUuid()));
         reminder.setTitle(request.title().trim());
         reminder.setDueAt(request.dueAt());
         reminder.setCategory(request.category());
         reminder.setDescription(request.description());
         reminder.setPriority(request.priority());
+        reminder.setFrequency(request.frequency() == null ? ReminderFrequency.ONCE : request.frequency());
+        reminder.setEnabled(request.enabled() == null || request.enabled());
         reminder.setAutomatic(false);
         reminder.setStatus(ReminderStatus.PENDING);
         Reminder saved = reminders.save(reminder);
-        notifyFarmUsers(saved.getFarm(), saved);
+        if (saved.isEnabled()) notifyFarmUsers(saved.getFarm(), saved);
         return response(saved);
     }
 
@@ -127,9 +153,10 @@ public class ReminderService {
             if (category != null) predicates.add(cb.equal(root.get("category"), category));
             if (search != null && !search.isBlank()) {
                 String pattern = "%" + search.trim().toLowerCase() + "%";
+                var animalJoin = root.join("animal", JoinType.LEFT);
                 predicates.add(cb.or(cb.like(cb.lower(root.get("title")), pattern),
-                        cb.like(cb.lower(root.get("animal").get("tagNumber")), pattern),
-                        cb.like(cb.lower(root.get("animal").get("name")), pattern)));
+                        cb.like(cb.lower(animalJoin.get("tagNumber")), pattern),
+                        cb.like(cb.lower(animalJoin.get("name")), pattern)));
             }
             switch (bucket == null ? "all" : bucket.toLowerCase()) {
                 case "today" -> {
@@ -167,18 +194,27 @@ public class ReminderService {
     }
 
     @Transactional
+    public PhaseTwoDtos.ReminderResponse updateEnabled(UUID uuid, boolean enabled) {
+        Reminder reminder = find(uuid);
+        reminder.setEnabled(enabled);
+        return response(reminders.save(reminder));
+    }
+
+    @Transactional
     public PhaseTwoDtos.ReminderResponse update(UUID uuid, PhaseTwoDtos.ReminderRequest request) {
         if (request.dueAt().toLocalDate().isBefore(today()))
             throw new IllegalArgumentException("Reminder due date cannot be in the past.");
         Reminder reminder = find(uuid);
         if (reminder.isAutomatic())
             throw new ConflictException("Automatic reminders are updated from their source record.");
-        reminder.setAnimal(animal(request.animalUuid()));
+        reminder.setAnimal(request.animalUuid() == null ? null : animal(request.animalUuid()));
         reminder.setTitle(request.title().trim());
         reminder.setDueAt(request.dueAt());
         reminder.setCategory(request.category());
         reminder.setDescription(request.description());
         reminder.setPriority(request.priority());
+        if (request.frequency() != null) reminder.setFrequency(request.frequency());
+        if (request.enabled() != null) reminder.setEnabled(request.enabled());
         return response(reminders.save(reminder));
     }
 
@@ -246,9 +282,14 @@ public class ReminderService {
         return farms.findById(uuid).orElseThrow(() -> new NotFoundException("Farm not found."));
     }
     public static PhaseTwoDtos.ReminderResponse response(Reminder r) {
-        return new PhaseTwoDtos.ReminderResponse(r.getUuid(), r.getFarm().getUuid(), r.getAnimal().getUuid(),
-                r.getAnimal().getTagNumber(), r.getAnimal().getName(), r.getTitle(), r.getDueAt(), r.getCategory(),
-                r.getDescription(), r.getStatus(), r.getPriority(), r.isAutomatic(), r.getCreatedAt(), r.getUpdatedAt());
+        Animal animal = r.getAnimal();
+        return new PhaseTwoDtos.ReminderResponse(r.getUuid(), r.getFarm().getUuid(),
+                animal == null ? null : animal.getUuid(),
+                animal == null ? null : animal.getTagNumber(),
+                animal == null ? null : animal.getName(),
+                r.getTitle(), r.getDueAt(), r.getCategory(),
+                r.getDescription(), r.getStatus(), r.getPriority(), r.isAutomatic(), r.getCreatedAt(), r.getUpdatedAt(),
+                r.getFrequency() == null ? ReminderFrequency.ONCE : r.getFrequency(), r.isEnabled());
     }
     private static PhaseTwoDtos.NotificationResponse notificationResponse(InAppNotification n) {
         return new PhaseTwoDtos.NotificationResponse(n.getUuid(), n.isRead(), n.getCreatedAt(), response(n.getReminder()));

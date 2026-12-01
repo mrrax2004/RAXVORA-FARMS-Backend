@@ -1,5 +1,6 @@
 package com.dairyfarm.dto;
 
+import com.dairyfarm.model.MilkDeliveryStatus;
 import com.dairyfarm.model.MobileSyncType;
 import com.dairyfarm.model.MilkingSession;
 import com.dairyfarm.model.RationTargetGroup;
@@ -39,7 +40,11 @@ public final class MobileDtos {
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal acceptedQuantity,
             @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal rejectedQuantity,
             @Size(max=1000) String rejectionReason,
-            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal companyRate) {}
+            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal companyRate,
+            UUID subscriptionUuid,
+            UUID deliveryUuid,
+            MilkDeliveryStatus deliveryStatus,
+            @PositiveOrZero @Digits(integer=8,fraction=2) BigDecimal deliveredQuantity) {}
     public record SyncResult(UUID clientRecordUuid, UUID serverRecordUuid, String status, String message,
             String transactionNumber, String invoiceNumber) {}
     public record SyncResponse(List<SyncResult> results) {}
@@ -56,10 +61,16 @@ public final class MobileDtos {
     public record MobileRateSlab(BigDecimal fatPercentage, BigDecimal snfPercentage, BigDecimal ratePerLitre) {}
     public record MobileRateChart(UUID uuid, UUID buyerUuid, LocalDate effectiveFrom, LocalDate effectiveUntil,
             java.util.List<MobileRateSlab> slabs) {}
+    public record MobileSubscription(UUID uuid, UUID customerUuid, String customerName, String customerMobileNumber,
+            BigDecimal dailyQuantity, String session, LocalDate startDate, LocalDate endDate, BigDecimal unitPrice, String status) {}
+    public record MobileDelivery(UUID uuid, UUID subscriptionUuid, UUID customerUuid, String customerName,
+            String customerMobileNumber, LocalDate deliveryDate, String session, BigDecimal scheduledQuantity,
+            BigDecimal deliveredQuantity, String status, String notes, String transactionNumber) {}
     public record SnapshotResponse(UUID farmUuid, List<MobileAnimal> animals,
             List<InventoryDtos.ItemResponse> feedItems, LocalDate snapshotDate, BigDecimal defaultMilkRate,
             List<MobileCustomer> customers, List<MobileCompany> companies, List<MobileCentre> centres,
-            List<MobilePricing> pricing, List<MobileRateChart> rateCharts) {}
+            List<MobilePricing> pricing, List<MobileRateChart> rateCharts,
+            List<MobileSubscription> subscriptions, List<MobileDelivery> deliveries) {}
     public record DashboardResponse(LocalDate date, BigDecimal todayProduction, BigDecimal todaySold,
             BigDecimal todayCompanySupply, BigDecimal availableStock, BigDecimal salesRevenue,
             BigDecimal companySupplyValue, BigDecimal cashCollected, BigDecimal creditSales,

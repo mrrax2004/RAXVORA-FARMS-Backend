@@ -98,7 +98,8 @@ public final class MilkProcurementDtos {
             BigDecimal manualRate, BigDecimal aavinRate, BigDecimal applicableRate, BigDecimal estimatedValue,
             BigDecimal finalValue, boolean valueIsEstimate, UUID rateChartUuid, String rateChartName,
             AavinVerificationStatus status, String notes, String verificationNotes, UUID settlementUuid,
-            Instant createdAt, String transactionNumber, String submittedBy, String verifiedBy) {}
+            Instant createdAt, String transactionNumber, String submittedBy, String verifiedBy,
+            UUID companyUuid, UUID centreUuid) {}
     public record SupplyAuditResponse(UUID uuid, String reason, BigDecimal previousRate, BigDecimal newRate,
             BigDecimal previousAavinFat, BigDecimal newAavinFat, BigDecimal previousAavinSnf, BigDecimal newAavinSnf,
             BigDecimal previousAcceptedQuantity, BigDecimal newAcceptedQuantity,

@@ -21,8 +21,8 @@ public class Reminder extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "farm_uuid", nullable = false)
     private Farm farm;
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "animal_uuid", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "animal_uuid")
     private Animal animal;
     @Column(nullable = false, length = 180)
     private String title;
@@ -39,6 +39,11 @@ public class Reminder extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 12)
     private ReminderPriority priority = ReminderPriority.NORMAL;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private ReminderFrequency frequency = ReminderFrequency.ONCE;
+    @Column(nullable = false)
+    private boolean enabled = true;
     @Column(name = "source_key", length = 100)
     private String sourceKey;
     @Column(name = "automatic", nullable = false)
@@ -63,4 +68,8 @@ public class Reminder extends BaseEntity {
     public void setSourceKey(String v) { sourceKey = v; }
     public boolean isAutomatic() { return automatic; }
     public void setAutomatic(boolean v) { automatic = v; }
+    public ReminderFrequency getFrequency() { return frequency; }
+    public void setFrequency(ReminderFrequency v) { frequency = v; }
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean v) { enabled = v; }
 }

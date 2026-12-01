@@ -229,11 +229,31 @@ public class MilkProcurementService {
     }
     @Transactional(readOnly=true)
     public Page<MilkProcurementDtos.SupplyResponse> supplies(LocalDate from,LocalDate to,UUID buyerUuid,int page,int size) {
+        return supplies(from, to, buyerUuid, null, null, page, size);
+    }
+
+    @Transactional(readOnly=true)
+    public Page<MilkProcurementDtos.SupplyResponse> supplies(LocalDate from,LocalDate to,UUID buyerUuid,
+            UUID companyUuid, AavinSession session, int page,int size) {
         range(from,to); UUID farm=farmUuid();
-        Page<AavinMilkSupply> result=buyerUuid==null
-                ?supplies.findAllByFarm_UuidAndSupplyDateBetween(farm,from,to,page(page,size))
-                :supplies.findAllByFarm_UuidAndBuyer_UuidAndSupplyDateBetween(farm,buyerUuid,from,to,page(page,size));
-        return result.map(row->supplyResponse(row,test(row.getUuid())));
+        if (companyUuid == null && session == null) {
+            Page<AavinMilkSupply> result=buyerUuid==null
+                    ?supplies.findAllByFarm_UuidAndSupplyDateBetween(farm,from,to,page(page,size))
+                    :supplies.findAllByFarm_UuidAndBuyer_UuidAndSupplyDateBetween(farm,buyerUuid,from,to,page(page,size));
+            return result.map(row->supplyResponse(row,test(row.getUuid())));
+        }
+        List<AavinMilkSupply> all = supplies.findAllByFarm_UuidAndSupplyDateBetweenOrderBySupplyDateAscSessionAsc(farm, from, to);
+        List<MilkProcurementDtos.SupplyResponse> filtered = all.stream()
+                .filter(row -> buyerUuid == null || row.getBuyer().getUuid().equals(buyerUuid))
+                .filter(row -> session == null || row.getSession() == session)
+                .map(row -> supplyResponse(row, test(row.getUuid())))
+                .filter(res -> companyUuid == null || companyUuid.equals(res.companyUuid()))
+                .sorted((a, b) -> b.createdAt().compareTo(a.createdAt()))
+                .toList();
+        Pageable pageable = page(page, size);
+        int start = (int) Math.min(pageable.getOffset(), filtered.size());
+        int end = Math.min(start + pageable.getPageSize(), filtered.size());
+        return new org.springframework.data.domain.PageImpl<>(filtered.subList(start, end), pageable, filtered.size());
     }
     @Transactional(readOnly=true)
     public MilkProcurementDtos.SupplyResponse supply(UUID uuid) {
@@ -655,6 +675,7 @@ public class MilkProcurementService {
         BigDecimal finalValue=estimate?null:money(t.getAcceptedQuantity().multiply(appliedRate));
         String submittedBy=s.getRecordedBy()!=null?s.getRecordedBy().getFullName():null;
         String verifiedByName=t.getVerifiedBy()!=null?t.getVerifiedBy().getFullName():null;
+        MilkCollectionCentre centre=centres.findByLegacyBuyer_UuidAndFarm_Uuid(s.getBuyer().getUuid(),s.getFarm().getUuid()).orElse(null);
         return new MilkProcurementDtos.SupplyResponse(s.getUuid(),s.getBuyer().getUuid(),s.getBuyer().getCompanyName(),
                 s.getBuyer().getCentreName(),s.getSupplyDate(),s.getSession(),s.getQuantity(),t.getFarmFat(),t.getFarmSnf(),
                 t.getDensity(),t.getSampleReference(),s.getReceiptNumber(),t.getAavinFat(),t.getAavinSnf(),
@@ -663,7 +684,8 @@ public class MilkProcurementService {
                 t.getMatchedRate(),t.getManualRate(),t.getAavinRate(),estimateRate,estimated,finalValue,estimate,
                 t.getRateChart()==null?null:t.getRateChart().getUuid(),t.getRateChart()==null?null:t.getRateChart().getName(),
                 t.getStatus(),s.getNotes(),t.getVerificationNotes(),s.getSettlement()==null?null:s.getSettlement().getUuid(),
-                s.getCreatedAt(),s.getTransactionNumber(),submittedBy,verifiedByName);
+                s.getCreatedAt(),s.getTransactionNumber(),submittedBy,verifiedByName,
+                centre==null?null:centre.getCompany().getUuid(), centre==null?null:centre.getUuid());
     }
     private MilkProcurementDtos.RateChartResponse chartResponse(AavinRateChart chart) {
         return new MilkProcurementDtos.RateChartResponse(chart.getUuid(),chart.getBuyer().getUuid(),chart.getBuyer().getCentreName(),

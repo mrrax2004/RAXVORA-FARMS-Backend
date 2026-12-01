@@ -151,6 +151,21 @@ public class MilkController {
     public PhaseThreeDtos.SaleResponse sale(@PathVariable UUID uuid) { return milk.sale(uuid); }
     @GetMapping("/sales/{uuid}/print")
     public PhaseThreeDtos.SaleResponse printInvoice(@PathVariable UUID uuid) { return milk.sale(uuid); }
+    @GetMapping("/sales/{uuid}/download")
+    public ResponseEntity<byte[]> downloadSaleInvoice(@PathVariable UUID uuid,
+            @RequestParam(defaultValue="pdf") String format) {
+        byte[] bytes = milk.exportSaleInvoice(uuid, format);
+        return exportResponse(bytes, format, "sale-invoice-" + uuid);
+    }
+    @GetMapping("/sales/download")
+    public ResponseEntity<byte[]> downloadSalesBulk(
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) UUID customerUuid,
+            @RequestParam(defaultValue="pdf") String format) {
+        byte[] bytes = milk.exportSalesBulk(from, to, customerUuid, format);
+        return exportResponse(bytes, format, "milk-sales-" + from + "-to-" + to);
+    }
 
     @PostMapping("/bills/generate")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
@@ -168,6 +183,21 @@ public class MilkController {
     }
     @GetMapping("/bills/{uuid}")
     public PhaseThreeDtos.MilkBillResponse milkBill(@PathVariable UUID uuid) { return milk.milkBill(uuid); }
+    @GetMapping("/bills/{uuid}/download")
+    public ResponseEntity<byte[]> downloadMilkBill(@PathVariable UUID uuid,
+            @RequestParam(defaultValue="pdf") String format) {
+        byte[] bytes = milk.exportMilkBill(uuid, format);
+        return exportResponse(bytes, format, "subscription-bill-" + uuid);
+    }
+    @GetMapping("/bills/download")
+    public ResponseEntity<byte[]> downloadMilkBillsBulk(
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) UUID customerUuid,
+            @RequestParam(defaultValue="pdf") String format) {
+        byte[] bytes = milk.exportMilkBillsBulk(from, to, customerUuid, format);
+        return exportResponse(bytes, format, "subscription-bills-" + from + "-to-" + to);
+    }
     @PostMapping("/bills/{uuid}/adjustments")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")
     public PhaseThreeDtos.BillAdjustmentResponse adjustMilkBill(@PathVariable UUID uuid,
@@ -225,6 +255,17 @@ public class MilkController {
                 .append(row.amount()==null?"":row.amount()).append(',').append(escape(row.details())).append("\r\n"));
         return ResponseEntity.ok().contentType(new MediaType("text","csv",StandardCharsets.UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"milk-"+type+"-report.csv\"").body(csv.toString());
+    }
+    private static ResponseEntity<byte[]> exportResponse(byte[] bytes, String format, String baseName) {
+        boolean isXlsx = "xlsx".equalsIgnoreCase(format) || "excel".equalsIgnoreCase(format);
+        String ext = isXlsx ? "xlsx" : "pdf";
+        MediaType mediaType = isXlsx
+                ? MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                : MediaType.APPLICATION_PDF;
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + baseName + "." + ext + "\"")
+                .body(bytes);
     }
     private static String escape(String text) {
         if(text==null) return "";

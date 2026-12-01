@@ -87,8 +87,33 @@ public class MobileSyncService {
                 c.uuid(),c.companyName(),c.companyCode(),c.status().name())).toList();
         List<MobileDtos.MobileCentre> centres=centreRows.stream().map(c->new MobileDtos.MobileCentre(
                 c.uuid(),c.legacyBuyerUuid(),c.companyUuid(),c.companyName(),c.centreName(),c.centreCode(),c.status().name())).toList();
+        java.util.Map<UUID, String> customerMobiles = new java.util.HashMap<>();
+        for (MobileDtos.MobileCustomer c : customerList) customerMobiles.put(c.uuid(), c.mobileNumber());
+        List<MobileDtos.MobileSubscription> subRows = new ArrayList<>();
+        var subPage = milk.subscriptions(0, 100);
+        for (int p = 0; p < subPage.getTotalPages(); p++) {
+            if (p > 0) subPage = milk.subscriptions(p, 100);
+            for (PhaseThreeDtos.SubscriptionResponse s : subPage.getContent()) {
+                if (s.status() == SubscriptionStatus.ACTIVE) {
+                    subRows.add(new MobileDtos.MobileSubscription(s.uuid(), s.customerUuid(), s.customerName(),
+                            customerMobiles.get(s.customerUuid()), s.dailyQuantity(), s.session().name(),
+                            s.startDate(), s.endDate(), s.unitPrice(), s.status().name()));
+                }
+            }
+        }
+        List<MobileDtos.MobileDelivery> deliveryRows = new ArrayList<>();
+        var delPage = milk.deliveries(date.minusDays(7), date.plusDays(1), 0, 100);
+        for (int p = 0; p < delPage.getTotalPages(); p++) {
+            if (p > 0) delPage = milk.deliveries(date.minusDays(7), date.plusDays(1), p, 100);
+            for (PhaseThreeDtos.DeliveryResponse d : delPage.getContent()) {
+                deliveryRows.add(new MobileDtos.MobileDelivery(d.uuid(), d.subscriptionUuid(), d.customerUuid(),
+                        d.customerName(), d.customerMobileNumber(), d.deliveryDate(),
+                        d.session() == null ? "MORNING" : d.session().name(),
+                        d.scheduledQuantity(), d.deliveredQuantity(), d.status().name(), d.notes(), d.transactionNumber()));
+            }
+        }
         return new MobileDtos.SnapshotResponse(farm,animalList,feedItems,date,milk.defaultMilkRate().ratePerLitre(),
-                customerList,companies,centres,pricingRows,chartRows);
+                customerList,companies,centres,pricingRows,chartRows,subRows,deliveryRows);
     }
 
     @Transactional(readOnly=true)
@@ -213,6 +238,15 @@ public class MobileSyncService {
                     item.rejectionReason(),item.companyRate()));
             return new ProcessedRecord(supply.uuid(),supply.transactionNumber(),null);
         }
+        if(item.type()==MobileSyncType.SUBSCRIPTION_DELIVERY) {
+            if((item.deliveryUuid()==null && item.subscriptionUuid()==null) || item.deliveryStatus()==null)
+                throw new IllegalArgumentException("Subscription delivery requires a delivery or subscription reference and delivery status.");
+            BigDecimal actualQty = item.deliveredQuantity() != null ? item.deliveredQuantity() : BigDecimal.ZERO;
+            PhaseThreeDtos.DeliveryResponse delivery = milk.upsertMobileDelivery(
+                    item.subscriptionUuid(), item.deliveryUuid(), item.date(),
+                    item.deliveryStatus(), actualQty, item.notes());
+            return new ProcessedRecord(delivery.uuid(), delivery.transactionNumber(), null);
+        }
         throw new IllegalArgumentException("Unsupported mobile sync record type.");
     }
 
@@ -225,7 +259,8 @@ public class MobileSyncService {
                 value(item.buyerUuid()),value(item.farmFat()),value(item.farmSnf()),value(item.density()),
                 value(item.sampleReference()),value(item.receiptNumber()),value(item.buyerFat()),value(item.buyerSnf()),
                 value(item.acceptedQuantity()),value(item.rejectedQuantity()),value(item.rejectionReason()),
-                value(item.companyRate()));
+                value(item.companyRate()),value(item.subscriptionUuid()),value(item.deliveryUuid()),
+                value(item.deliveryStatus()),value(item.deliveredQuantity()));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(data.getBytes(StandardCharsets.UTF_8)));

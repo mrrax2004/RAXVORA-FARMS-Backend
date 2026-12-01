@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface FinanceTransactionRepository extends JpaRepository<FinanceTransaction, UUID> {
+    java.util.Optional<FinanceTransaction> findByUuidAndFarm_Uuid(UUID uuid, UUID farm);
     List<FinanceTransaction> findAllByFarm_UuidOrderByDateAscCreatedAtAsc(UUID farm);
     List<FinanceTransaction> findAllByFarm_UuidAndDateBetweenOrderByDateDescCreatedAtDesc(
             UUID farm, LocalDate from, LocalDate to);

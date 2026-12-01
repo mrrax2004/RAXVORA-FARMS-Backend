@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api")
-@PreAuthorize("hasAnyRole('ADMIN','MANAGER','WORKER')")
+@PreAuthorize("hasAnyRole('ADMIN','MANAGER','WORKER','ACCOUNTANT')")
 public class ReminderController {
     private final ReminderService reminders;
     public ReminderController(ReminderService reminders) { this.reminders = reminders; }
@@ -44,6 +44,11 @@ public class ReminderController {
     public PhaseTwoDtos.ReminderResponse updateStatus(@PathVariable UUID uuid,
             @Valid @RequestBody PhaseTwoDtos.ReminderStatusRequest request) {
         return reminders.updateStatus(uuid, request.status());
+    }
+    @PatchMapping("/reminders/{uuid}/enabled")
+    public PhaseTwoDtos.ReminderResponse updateEnabled(@PathVariable UUID uuid,
+            @Valid @RequestBody PhaseTwoDtos.ReminderEnabledRequest request) {
+        return reminders.updateEnabled(uuid, request.enabled());
     }
 
     @GetMapping("/notifications")
