@@ -7,6 +7,11 @@ import com.dairyfarm.model.Gender;
 import com.dairyfarm.service.AnimalService;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -27,14 +32,18 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasAnyRole('ADMIN','MANAGER','WORKER')")
 public class AnimalController {
     private final AnimalService animals;
-    public AnimalController(AnimalService animals) { this.animals = animals; }
+    private final com.dairyfarm.service.CowReportService reports;
+    public AnimalController(AnimalService animals, com.dairyfarm.service.CowReportService reports) {
+        this.animals = animals;
+        this.reports = reports;
+    }
     @PostMapping @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public AnimalDtos.Response create(@Valid @RequestBody AnimalDtos.Request request) { return animals.create(request); }
     @GetMapping
     public Page<AnimalDtos.Response> list(@RequestParam(required = false) String search,
             @RequestParam(required = false) AnimalType type, @RequestParam(required = false) Gender gender,
             @RequestParam(required = false) UUID breedUuid, @RequestParam(required = false) AnimalStatus status,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "4") int size,
             @RequestParam(defaultValue = "createdAt") String sortBy, @RequestParam(defaultValue = "desc") String direction) {
         int safePage = Math.max(0, page);
         int safeSize = Math.clamp(size, 1, 100);
@@ -45,6 +54,26 @@ public class AnimalController {
     }
     @GetMapping("/{uuid}")
     public AnimalDtos.Response get(@PathVariable UUID uuid) { return animals.get(uuid); }
+    @GetMapping("/{uuid}/performance")
+    public AnimalDtos.PerformanceResponse performance(@PathVariable UUID uuid,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
+        return reports.performance(uuid, from, to);
+    }
+    @GetMapping("/{uuid}/report.pdf")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> reportPdf(@PathVariable UUID uuid,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue="true") boolean milk,
+            @RequestParam(defaultValue="true") boolean breeding,
+            @RequestParam(defaultValue="true") boolean health,
+            @RequestParam(defaultValue="true") boolean feed) {
+        byte[] pdf = reports.reportPdf(uuid, from, to, milk, breeding, health, feed);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"cow-report-" + uuid + ".pdf\"")
+                .body(pdf);
+    }
     @PutMapping("/{uuid}") @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public AnimalDtos.Response update(@PathVariable UUID uuid, @Valid @RequestBody AnimalDtos.Request request) {
         return animals.update(uuid, request);

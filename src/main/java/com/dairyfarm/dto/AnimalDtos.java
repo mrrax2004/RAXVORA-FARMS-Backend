@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 
 public final class AnimalDtos {
     private AnimalDtos() {}
@@ -31,4 +32,20 @@ public final class AnimalDtos {
                            AnimalStatus status, String photoUrl, String notes, UUID motherUuid,
                            PregnancyStatus pregnancyStatus, LocalDate expectedDeliveryDate, boolean lactating,
                            Instant createdAt, Instant updatedAt) {}
+
+    public record YieldRow(LocalDate date, String session, BigDecimal quantity) {}
+    public record LactationRow(LocalDate calvingDate, BigDecimal totalMilk, BigDecimal averageDaily,
+                               BigDecimal peakDaily, LocalDate peakDate) {}
+    public record BreedingRow(LocalDate date, String type, String details, String result) {}
+    public record HealthRow(LocalDate date, String type, String details, String veterinarian, String status) {}
+    public record FeedRow(LocalDate date, String feed, BigDecimal quantity, String notes) {}
+    public record PerformanceResponse(Response cow, int ageYears, LocalDate reportingFrom,
+                                      LocalDate reportingTo, BigDecimal totalRecordedMilk,
+                                      BigDecimal currentDailyMilk, BigDecimal averageDailyMilk,
+                                      BigDecimal peakDailyMilk, String averageFat, String averageSnf,
+                                      int lactationCount, int calvingCount, int calfCount,
+                                      PregnancyStatus pregnancyStatus, String currentHealthStatus,
+                                      String milkQualityStatus, List<YieldRow> monthlyProduction,
+                                      List<LactationRow> lactations, List<BreedingRow> breedingHistory,
+                                      List<HealthRow> healthHistory, List<FeedRow> feedHistory) {}
 }

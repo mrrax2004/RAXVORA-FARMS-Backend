@@ -71,14 +71,15 @@ public class MilkProcurementController {
     }
     @GetMapping("/supplies")
     public Page<MilkProcurementDtos.SupplyResponse> supplies(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) UUID buyerUuid,
             @RequestParam(required=false) UUID companyUuid,
             @RequestParam(required=false) com.dairyfarm.model.AavinSession session,
+            @RequestParam(required=false) com.dairyfarm.model.AavinVerificationStatus status,
             @RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) {
-        return procurement.supplies(from, to, buyerUuid, companyUuid, session, page, size);
+            @RequestParam(defaultValue="4") int size) {
+        return procurement.supplies(from, to, buyerUuid, companyUuid, session, status, page, size);
     }
     @GetMapping("/supplies/{uuid}")
     public MilkProcurementDtos.SupplyResponse supply(@PathVariable UUID uuid) { return procurement.supply(uuid); }
@@ -106,7 +107,7 @@ public class MilkProcurementController {
     }
     @GetMapping("/settlements")
     public Page<MilkProcurementDtos.SettlementResponse> settlements(@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) { return procurement.settlements(page,size); }
+            @RequestParam(defaultValue="4") int size) { return procurement.settlements(page,size); }
     @GetMapping("/settlements/{uuid}")
     public MilkProcurementDtos.SettlementResponse settlement(@PathVariable UUID uuid) { return procurement.settlement(uuid); }
     @PostMapping("/settlements/{uuid}/adjustments")
@@ -127,6 +128,16 @@ public class MilkProcurementController {
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
         return procurement.report(type,from,to);
+    }
+    @GetMapping(value="/reports.pdf",produces=MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> pdf(@RequestParam String type,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
+        byte[] pdf=procurement.reportPdf(type,from,to);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"procurement-"+type+"-"+from+"-"+to+".pdf\"")
+                .body(pdf);
     }
     @GetMapping(value="/reports.csv",produces="text/csv")
     public ResponseEntity<String> csv(@RequestParam String type,

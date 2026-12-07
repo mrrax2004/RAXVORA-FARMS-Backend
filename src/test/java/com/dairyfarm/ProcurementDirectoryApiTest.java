@@ -1,7 +1,6 @@
 package com.dairyfarm;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -88,27 +87,13 @@ class ProcurementDirectoryApiTest {
                                 "quantity", 10, "buyerFat", 4, "buyerSnf", 8,
                                 "receiptNumber", "NORTH-001"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.matchedRate").value(26))
-                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION")).andReturn());
-        mvc.perform(get("/api/milk/stock").header("Authorization", auth))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(20));
-
-        Map<String, Object> verification = Map.of("status", "VERIFIED", "aavinFat", 4, "aavinSnf", 8,
-                "aavinRate", 26, "acceptedQuantity", 10, "reason", "Receipt confirmed by company.");
-        mvc.perform(patch("/api/procurement/supplies/{uuid}/verification", supply.get("uuid").asText())
-                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
-                        .content(body(verification)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.finalValue").value(260));
+                .andExpect(jsonPath("$.status").value("VERIFIED"))
+                .andExpect(jsonPath("$.finalValue").value(260)).andReturn());
         mvc.perform(get("/api/milk/stock").header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(10));
         mvc.perform(get("/api/procurement/dashboard").header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.averageFat").value(4))
                 .andExpect(jsonPath("$.averageSnf").value(8));
-        mvc.perform(patch("/api/procurement/supplies/{uuid}/verification", supply.get("uuid").asText())
-                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
-                        .content(body(verification)))
-                .andExpect(status().isOk());
-        mvc.perform(get("/api/milk/stock").header("Authorization", auth))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.availableQuantity").value(10));
 
         JsonNode otherFarm = json(mvc.perform(post("/api/farms").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)

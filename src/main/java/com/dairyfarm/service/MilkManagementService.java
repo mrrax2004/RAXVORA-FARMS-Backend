@@ -149,6 +149,12 @@ public class MilkManagementService {
 
     @Transactional(readOnly = true)
     public Page<PhaseThreeDtos.ProductionResponse> production(LocalDate from, LocalDate to, UUID animalUuid, int page, int size) {
+        if (from == null && to == null) {
+            Page<MilkProduction> rows = animalUuid == null
+                    ? production.findAllByFarm_UuidOrderByProductionDateDescCreatedAtDesc(farmUuid(), page(page, size))
+                    : production.findAllByFarm_UuidAndAnimal_UuidOrderByProductionDateDescCreatedAtDesc(farmUuid(), animalUuid, page(page, size));
+            return rows.map(MilkManagementService::productionResponse);
+        }
         range(from, to);
         Page<MilkProduction> rows = animalUuid == null
                 ? production.findAllByFarm_UuidAndProductionDateBetween(farmUuid(), from, to, page(page, size))
@@ -324,7 +330,7 @@ public class MilkManagementService {
             sale.setRateOverrideReason(request.overrideReason().trim());
         }
         sale.setDiscount(money(request.discount())); sale.setTotalAmount(amount);
-        sale.setPaymentStatus(initial.compareTo(amount)>=0?PaymentStatus.PAID:initial.signum()>0?PaymentStatus.PARTIAL:PaymentStatus.UNPAID);
+        sale.setPaymentStatus(PaymentStatus.UNPAID);
         sale.setPaymentMethod(request.paymentMethod()); sale.setCreatedBy(currentUser.get()); sale.setNotes(request.notes());
         MilkSale saved=sales.saveAndFlush(sale);
         MilkSaleItem item=new MilkSaleItem(); item.setSale(saved); item.setQuantity(saved.getQuantity()); item.setUnitPrice(saved.getUnitPrice());
@@ -335,6 +341,12 @@ public class MilkManagementService {
     }
     @Transactional(readOnly = true)
     public Page<PhaseThreeDtos.SaleResponse> sales(LocalDate from, LocalDate to, UUID customerUuid, int page, int size) {
+        if (from == null && to == null) {
+            Page<MilkSale> result = customerUuid == null
+                    ? sales.findAllByFarm_UuidOrderBySaleDateDescCreatedAtDesc(farmUuid(), page(page, size))
+                    : sales.findAllByFarm_UuidAndCustomer_UuidOrderBySaleDateDescCreatedAtDesc(farmUuid(), customerUuid, page(page, size));
+            return result.map(this::saleResponse);
+        }
         range(from,to);
         Page<MilkSale> result=customerUuid==null?sales.findAllByFarm_UuidAndSaleDateBetween(farmUuid(),from,to,page(page,size))
                 :sales.findAllByFarm_UuidAndCustomer_UuidAndSaleDateBetween(farmUuid(),customerUuid,from,to,page(page,size));
@@ -359,29 +371,67 @@ public class MilkManagementService {
         if(request.saleUuid()!=null) {
             sale=sales.findByUuidAndFarm_Uuid(request.saleUuid(),farm.getUuid()).orElseThrow(()->new NotFoundException("Invoice not found."));
             if(!sale.getCustomer().getUuid().equals(customer.getUuid())) throw new IllegalArgumentException("Invoice does not belong to this customer.");
-            BigDecimal paid=payments.paidForSale(sale.getUuid());
+            BigDecimal paid=payments.paidForSale(sale.getUuid()).add(zero(payments.pendingForSale(sale.getUuid())));
             if(paid.add(request.amount()).compareTo(sale.getTotalAmount())>0) throw new ConflictException("Payment exceeds the invoice's outstanding balance.");
         } else if (request.billUuid() != null) {
             bill = bills.findByUuidAndFarm_Uuid(request.billUuid(), farm.getUuid())
                     .orElseThrow(() -> new NotFoundException("Milk bill not found."));
             if (!bill.getCustomer().getUuid().equals(customer.getUuid()))
                 throw new IllegalArgumentException("Milk bill does not belong to this customer.");
-            BigDecimal paid = zero(payments.paidForBill(bill.getUuid()));
+            BigDecimal paid = zero(payments.paidForBill(bill.getUuid())).add(zero(payments.pendingForBill(bill.getUuid())));
             if (paid.add(request.amount()).compareTo(bill.getTotalAmount().add(bill.getAdjustmentAmount())) > 0)
                 throw new ConflictException("Payment exceeds the bill's outstanding balance.");
-        } else if (payments.outstanding(customer.getUuid()).compareTo(request.amount())<0)
+        } else if (payments.outstanding(customer.getUuid()).subtract(zero(payments.pendingForCustomer(customer.getUuid())))
+                .compareTo(request.amount())<0)
             throw new ConflictException("Payment exceeds this customer's outstanding balance.");
         CustomerPayment saved=recordPayment(farm,customer,sale,bill,request.paymentDate(),money(request.amount()),request.method(),
                 request.transactionReference(),request.notes());
-        if(sale!=null) {
-            BigDecimal paid=payments.paidForSale(sale.getUuid());
-            sale.setPaymentStatus(paid.compareTo(sale.getTotalAmount())>=0?PaymentStatus.PAID:PaymentStatus.PARTIAL);
-            sales.save(sale);
-        }
         return paymentResponse(saved);
+    }
+
+    @Transactional
+    public void verifyPayment(UUID paymentUuid, boolean verified, String reason) {
+        requireAdmin();
+        Farm farm=lockFarm();
+        CustomerPayment payment=payments.findByUuidAndFarm_Uuid(paymentUuid,farm.getUuid())
+                .orElseThrow(()->new NotFoundException("Customer payment not found."));
+        if(payment.getVerificationStatus()!=PaymentVerificationStatus.PENDING_VERIFICATION)
+            throw new ConflictException("Only pending payments can be verified or rejected.");
+        if(!verified) {
+            if(reason==null||reason.isBlank()) throw new IllegalArgumentException("A reason is required to reject a payment.");
+            payment.setVerificationStatus(PaymentVerificationStatus.REJECTED);
+            payment.setRejectionReason(reason.trim());
+            payments.save(payment);
+            return;
+        }
+        BigDecimal outstanding=payment.getSale()!=null
+                ? payment.getSale().getTotalAmount().subtract(zero(payments.paidForSale(payment.getSale().getUuid())))
+                : payment.getBill()!=null
+                    ? payment.getBill().getTotalAmount().add(payment.getBill().getAdjustmentAmount())
+                        .subtract(zero(payments.paidForBill(payment.getBill().getUuid())))
+                    : zero(payments.outstanding(payment.getCustomer().getUuid()));
+        if(payment.getAmount().compareTo(outstanding)>0)
+            throw new ConflictException("The payment now exceeds the verified outstanding balance. Reject or resolve it before approval.");
+        payment.setVerificationStatus(PaymentVerificationStatus.VERIFIED);
+        payment.setVerifiedBy(currentUser.get());
+        payment.setVerifiedAt(java.time.Instant.now(clock));
+        payment.setRejectionReason(null);
+        payments.save(payment);
+        if(payment.getSale()!=null) {
+            BigDecimal paid=zero(payments.paidForSale(payment.getSale().getUuid()));
+            payment.getSale().setPaymentStatus(paid.compareTo(payment.getSale().getTotalAmount())>=0
+                    ?PaymentStatus.PAID:PaymentStatus.PARTIAL);
+            sales.save(payment.getSale());
+        }
     }
     @Transactional(readOnly = true)
     public Page<PhaseThreeDtos.PaymentResponse> payments(LocalDate from,LocalDate to,UUID customerUuid,int page,int size) {
+        if (from == null && to == null) {
+            Page<CustomerPayment> result = customerUuid == null
+                    ? payments.findAllByFarm_UuidOrderByPaymentDateDescCreatedAtDesc(farmUuid(), page(page, size))
+                    : payments.findAllByFarm_UuidAndCustomer_UuidOrderByPaymentDateDescCreatedAtDesc(farmUuid(), customerUuid, page(page, size));
+            return result.map(MilkManagementService::paymentResponse);
+        }
         range(from,to);
         Page<CustomerPayment> result=customerUuid==null?payments.findAllByFarm_UuidAndPaymentDateBetween(farmUuid(),from,to,page(page,size))
                 :payments.findAllByFarm_UuidAndCustomer_UuidAndPaymentDateBetween(farmUuid(),customerUuid,from,to,page(page,size));
@@ -489,6 +539,10 @@ public class MilkManagementService {
 
     @Transactional(readOnly = true)
     public Page<PhaseThreeDtos.MilkBillResponse> milkBills(LocalDate from, LocalDate to, UUID customerUuid, int page, int size) {
+        if (from == null && to == null) {
+            Page<MilkBill> result = bills.findAllByFarm_UuidOrderByPeriodStartDescCreatedAtDesc(farmUuid(), page(page, size));
+            return result.map(this::milkBillResponse);
+        }
         range(from, to);
         Page<MilkBill> result = customerUuid == null
                 ? bills.findAllByFarm_UuidAndPeriodStartGreaterThanEqualAndPeriodEndLessThanEqual(
@@ -607,6 +661,10 @@ public class MilkManagementService {
     }
     @Transactional(readOnly = true)
     public Page<PhaseThreeDtos.DeliveryResponse> deliveries(LocalDate from,LocalDate to,int page,int size) {
+        if (from == null && to == null) {
+            return deliveries.findAllByFarm_UuidOrderByDeliveryDateDescCreatedAtDesc(farmUuid(), page(page, size))
+                    .map(MilkManagementService::deliveryResponse);
+        }
         range(from,to); return deliveries.findAllByFarm_UuidAndDeliveryDateBetween(farmUuid(),from,to,page(page,size))
                 .map(MilkManagementService::deliveryResponse);
     }
@@ -756,6 +814,7 @@ public class MilkManagementService {
         payment.setPaymentDate(date); payment.setAmount(amount); payment.setMethod(method);
         payment.setReceivedBy(currentUser.get()); payment.setNotes(notes);
         payment.setTransactionReference(reference==null||reference.isBlank()?null:reference.trim());
+        payment.setVerificationStatus(PaymentVerificationStatus.PENDING_VERIFICATION);
         CustomerPayment saved = payments.save(payment);
         reminders.notifyEvent(farm, "CUST_PAYMENT:" + saved.getUuid(),
                 "Payment received: " + customer.getName(),
@@ -957,6 +1016,10 @@ public class MilkManagementService {
             .orElseThrow(()->new NotFoundException("Customer not found in this farm.")); }
     private Farm farm() { return farms.findById(farmUuid()).orElseThrow(()->new NotFoundException("Farm not found.")); }
     private Farm lockFarm() { return farms.findLockedByUuid(farmUuid()).orElseThrow(()->new NotFoundException("Farm not found.")); }
+    private void requireAdmin() {
+        if(!currentUser.isAdmin(currentUser.get()))
+            throw new org.springframework.security.access.AccessDeniedException("Only administrators may verify payments.");
+    }
     private RateSelection selectRate(Customer customer, LocalDate date) {
         List<CustomerMilkRate> matches = customerMilkRates
                 .findAllByFarm_UuidAndCustomer_UuidAndStatusAndEffectiveFromLessThanEqual(
@@ -1071,7 +1134,7 @@ public class MilkManagementService {
                 p.getSale()!=null?p.getSale().getUuid():null,
                 p.getSale()!=null?p.getSale().getInvoiceNumber():p.getBill()!=null?p.getBill().getInvoiceNumber():null,
                 p.getPaymentDate(),p.getAmount(),p.getMethod(),p.getTransactionReference(),p.getReceivedBy().getFullName(),
-                p.getCreatedAt(),p.getBill()==null?null:p.getBill().getUuid(),p.getTransactionNumber());
+                p.getCreatedAt(),p.getBill()==null?null:p.getBill().getUuid(),p.getTransactionNumber(),p.getVerificationStatus());
     }
     private static PhaseThreeDtos.SubscriptionResponse subscriptionResponse(MilkSubscription s) {
         return new PhaseThreeDtos.SubscriptionResponse(s.getUuid(),s.getCustomer().getUuid(),s.getCustomer().getName(),

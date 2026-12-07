@@ -4,11 +4,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Base64;
@@ -91,6 +93,14 @@ class AavinProcurementApiTest {
                 .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"))
                 .andExpect(jsonPath("$.valueIsEstimate").value(true)).andReturn());
         String supplyUuid = supply.get("uuid").asText();
+        for (int day = 1; day <= 5; day++) {
+            mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
+                            .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
+                                    "supplyDate", today.minusDays(day).toString(), "session", "MORNING",
+                                    "quantity", 10, "buyerFat", 4, "buyerSnf", 8.5, "companyRate", 40))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+        }
         mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("buyerUuid", buyerUuid,
                                 "supplyDate", today.toString(), "session", "EVENING", "quantity", 100,
@@ -134,15 +144,34 @@ class AavinProcurementApiTest {
                 .andExpect(jsonPath("$.supplies.length()").value(1)).andReturn());
         String settlementUuid = settlement.get("uuid").asText();
 
-        mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
+        JsonNode firstPayment = json(mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("paymentDate", today.toString(),
                                 "amount", 1000, "paymentReference", "BANK-1"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.payments[0].transactionNumber").value(org.hamcrest.Matchers.matchesPattern("RCP-\\d{4}-\\d{6}")))
-                .andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
-                .andExpect(jsonPath("$.remainingBalance").value(3214));
-        mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
+                .andExpect(jsonPath("$.payments[0].verificationStatus").value("PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.remainingBalance").value(4214)).andReturn());
+        mvc.perform(post("/api/finance/payments/PROCUREMENT/{uuid}/verification",firstPayment.at("/payments/0/uuid").asText())
+                        .header("Authorization",workerAuth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",true))))
+                .andExpect(status().isForbidden());
+        JsonNode secondPayment = json(mvc.perform(post("/api/aavin/settlements/{uuid}/payments", settlementUuid).header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("paymentDate", today.toString(),
                                 "amount", 3214, "paymentReference", "BANK-2"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.remainingBalance").value(4214)).andReturn());
+        mvc.perform(post("/api/finance/payments/PROCUREMENT/{uuid}/verification", firstPayment.at("/payments/0/uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified", true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/aavin/settlements/{uuid}", settlementUuid).header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARTIALLY_PAID"))
+                .andExpect(jsonPath("$.remainingBalance").value(3214));
+        mvc.perform(post("/api/finance/payments/PROCUREMENT/{uuid}/verification", secondPayment.at("/payments/1/uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified", true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/aavin/settlements/{uuid}", settlementUuid).header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"))
                 .andExpect(jsonPath("$.remainingBalance").value(0));
         mvc.perform(post("/api/aavin/settlements").header("Authorization", auth)
@@ -163,6 +192,44 @@ class AavinProcurementApiTest {
                 .andExpect(jsonPath("$.status").value("VERIFIED"))
                 .andExpect(jsonPath("$.aavinRate").value(45))
                 .andExpect(jsonPath("$.transactionNumber").value(org.hamcrest.Matchers.matchesPattern("CSP-\\d{4}-\\d{6}")));
+        mvc.perform(get("/api/procurement/supplies").header("Authorization", auth)
+                        .param("status", "PENDING_VERIFICATION").param("page", "0").param("size", "4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(5))
+                .andExpect(jsonPath("$.content.length()").value(4))
+                .andExpect(jsonPath("$.content[*].status",
+                        org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PENDING_VERIFICATION"))));
+        mvc.perform(get("/api/procurement/supplies").header("Authorization", auth)
+                        .param("status", "PENDING_VERIFICATION").param("page", "1").param("size", "4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].status").value("PENDING_VERIFICATION"));
+        JsonNode allReportRows = json(mvc.perform(get("/api/procurement/reports").header("Authorization", auth)
+                        .param("type", "all").param("from", today.toString()).param("to", today.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(5)).andReturn());
+        boolean reportIncludesCompanyQuality = false;
+        for (JsonNode row : allReportRows) {
+            if ("SUPPLY".equals(row.path("category").asText())
+                    && row.path("fat").decimalValue().compareTo(new java.math.BigDecimal("4.20")) == 0
+                    && row.path("snf").decimalValue().compareTo(new java.math.BigDecimal("8.60")) == 0) {
+                reportIncludesCompanyQuality = true;
+                break;
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(reportIncludesCompanyQuality);
+        MvcResult procurementPdf = mvc.perform(get("/api/procurement/reports.pdf").header("Authorization", auth)
+                        .param("type", "all").param("from", today.toString()).param("to", today.toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PDF))
+                .andReturn();
+        String pdfText = new String(procurementPdf.getResponse().getContentAsByteArray(), StandardCharsets.US_ASCII);
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.startsWith("%PDF-1.4"));
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("/MediaBox [0 0 842 595]"));
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("94.00 443.00 m 94.00 465.00 l S"));
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("RCPT-100"));
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("4.20"));
+        org.junit.jupiter.api.Assertions.assertTrue(pdfText.contains("8.60"));
 
         // Non-admin creates a pending transaction -> Admin disputes with reason (preserves original values)
         JsonNode toDispute = json(mvc.perform(post("/api/aavin/supplies").header("Authorization", workerAuth)

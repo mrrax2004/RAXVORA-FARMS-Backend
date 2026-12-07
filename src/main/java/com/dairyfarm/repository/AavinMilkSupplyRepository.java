@@ -8,8 +8,11 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
-public interface AavinMilkSupplyRepository extends JpaRepository<AavinMilkSupply, UUID> {
+public interface AavinMilkSupplyRepository extends JpaRepository<AavinMilkSupply, UUID>, JpaSpecificationExecutor<AavinMilkSupply> {
+    Page<AavinMilkSupply> findAllByFarm_UuidOrderBySupplyDateDescCreatedAtDesc(UUID farm, Pageable pageable);
+    Page<AavinMilkSupply> findAllByFarm_UuidAndBuyer_UuidOrderBySupplyDateDescCreatedAtDesc(UUID farm, UUID buyer, Pageable pageable);
     Page<AavinMilkSupply> findAllByFarm_UuidAndSupplyDateBetween(UUID farm, LocalDate from, LocalDate to, Pageable pageable);
     Page<AavinMilkSupply> findAllByFarm_UuidAndBuyer_UuidAndSupplyDateBetween(UUID farm, UUID buyer, LocalDate from, LocalDate to, Pageable pageable);
     List<AavinMilkSupply> findAllByFarm_UuidAndSupplyDateBetweenOrderBySupplyDateAscSessionAsc(UUID farm, LocalDate from, LocalDate to);

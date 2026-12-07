@@ -5,6 +5,7 @@ import com.dairyfarm.model.AavinSession;
 import com.dairyfarm.model.AavinSettlementStatus;
 import com.dairyfarm.model.AavinVerificationStatus;
 import com.dairyfarm.model.MilkBuyerStatus;
+import com.dairyfarm.model.PaymentVerificationStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Digits;
@@ -116,7 +117,8 @@ public final class MilkProcurementDtos {
     public record PaymentRequest(@NotNull LocalDate paymentDate, @NotNull @Positive @Digits(integer=12,fraction=2) BigDecimal amount,
             @Size(max=160) String paymentReference, @Size(max=1000) String notes) {}
     public record PaymentResponse(UUID uuid, LocalDate paymentDate, BigDecimal amount,
-            String paymentReference, String notes, String recordedBy, Instant createdAt, String transactionNumber) {}
+            String paymentReference, String notes, String recordedBy, Instant createdAt, String transactionNumber,
+            PaymentVerificationStatus verificationStatus) {}
     public record SettlementItemResponse(UUID supplyUuid, LocalDate supplyDate, AavinSession session,
             BigDecimal quantity, BigDecimal acceptedQuantity, BigDecimal appliedRate, BigDecimal milkValue,
             String receiptNumber) {}

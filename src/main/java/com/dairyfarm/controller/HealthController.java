@@ -39,7 +39,7 @@ public class HealthController {
     @GetMapping("/health/records")
     public Page<PhaseTwoDtos.HealthResponse> listHealth(@RequestParam(required = false) UUID animalUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return health.list(animalUuid, search, page, size);
     }
     @GetMapping("/health/records/{uuid}")
@@ -61,7 +61,7 @@ public class HealthController {
     @GetMapping("/vaccinations")
     public Page<PhaseTwoDtos.VaccinationResponse> listVaccinations(@RequestParam(required = false) UUID animalUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return health.listVaccinations(animalUuid, search, page, size);
     }
     @GetMapping("/vaccinations/{uuid}")

@@ -8,6 +8,7 @@ import com.dairyfarm.model.MilkDeliveryStatus;
 import com.dairyfarm.model.MilkStockTransactionType;
 import com.dairyfarm.model.MilkingSession;
 import com.dairyfarm.model.PaymentMethod;
+import com.dairyfarm.model.PaymentVerificationStatus;
 import com.dairyfarm.model.PaymentStatus;
 import com.dairyfarm.model.SubscriptionStatus;
 import jakarta.validation.constraints.DecimalMax;
@@ -107,7 +108,8 @@ public final class PhaseThreeDtos {
             @Size(max=160) String transactionReference, @Size(max=1000) String notes, UUID billUuid) {}
     public record PaymentResponse(UUID uuid, UUID customerUuid, String customerName, UUID saleUuid,
             String invoiceNumber, LocalDate paymentDate, BigDecimal amount, PaymentMethod method,
-            String transactionReference, String receivedBy, Instant createdAt, UUID billUuid, String transactionNumber) {}
+            String transactionReference, String receivedBy, Instant createdAt, UUID billUuid, String transactionNumber,
+            PaymentVerificationStatus verificationStatus) {}
     public record BillAdjustmentRequest(@NotNull @Digits(integer=10, fraction=2) BigDecimal amount,
             @NotBlank @Size(max=500) String reason) {}
     public record BillAdjustmentResponse(UUID uuid, BigDecimal amount, String reason,

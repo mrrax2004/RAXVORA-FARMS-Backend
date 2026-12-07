@@ -9,6 +9,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 public interface MilkSaleRepository extends JpaRepository<MilkSale, UUID> {
+    Page<MilkSale> findAllByFarm_UuidOrderBySaleDateDescCreatedAtDesc(UUID farm, Pageable pageable);
+    Page<MilkSale> findAllByFarm_UuidAndCustomer_UuidOrderBySaleDateDescCreatedAtDesc(UUID farm, UUID customer, Pageable pageable);
     Page<MilkSale> findAllByFarm_UuidAndSaleDateBetween(UUID farm, LocalDate from, LocalDate to, Pageable pageable);
     Page<MilkSale> findAllByFarm_UuidAndCustomer_UuidAndSaleDateBetween(UUID farm, UUID customer, LocalDate from, LocalDate to, Pageable pageable);
     java.util.Optional<MilkSale> findByUuidAndFarm_Uuid(UUID uuid, UUID farm);

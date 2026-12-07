@@ -42,6 +42,7 @@ public class MilkProcurementService {
     private final MilkStockService milkStock;
     private final TransactionNumberService transactionNumbers;
     private final Clock clock;
+    private final DocumentExportService exports;
 
     public MilkProcurementService(MilkBuyerRepository buyers, AavinRateChartRepository charts, AavinRateChartAuditRepository chartAudits,
             AavinRateSlabRepository slabs,
@@ -50,13 +51,15 @@ public class MilkProcurementService {
             AavinPaymentRepository payments, AavinAdjustmentRepository adjustments,
             MilkCollectionCentreRepository centres, BuyerPricingConfigurationRepository buyerPricing,
             BuyerPaymentScheduleRepository paymentSchedules, FarmRepository farms,
-            CurrentUserService currentUser, MilkStockService milkStock, TransactionNumberService transactionNumbers, Clock clock) {
+            CurrentUserService currentUser, MilkStockService milkStock, TransactionNumberService transactionNumbers, Clock clock,
+            DocumentExportService exports) {
         this.buyers=buyers; this.charts=charts; this.chartAudits=chartAudits; this.slabs=slabs; this.supplies=supplies; this.tests=tests;
         this.audits=audits; this.settlements=settlements; this.settlementItems=settlementItems;
         this.payments=payments; this.adjustments=adjustments; this.farms=farms;
         this.centres=centres; this.buyerPricing=buyerPricing;
         this.paymentSchedules=paymentSchedules;
         this.currentUser=currentUser; this.milkStock=milkStock; this.transactionNumbers=transactionNumbers; this.clock=clock;
+        this.exports=exports;
     }
 
     @Transactional(readOnly=true)
@@ -235,25 +238,32 @@ public class MilkProcurementService {
     @Transactional(readOnly=true)
     public Page<MilkProcurementDtos.SupplyResponse> supplies(LocalDate from,LocalDate to,UUID buyerUuid,
             UUID companyUuid, AavinSession session, int page,int size) {
-        range(from,to); UUID farm=farmUuid();
-        if (companyUuid == null && session == null) {
-            Page<AavinMilkSupply> result=buyerUuid==null
-                    ?supplies.findAllByFarm_UuidAndSupplyDateBetween(farm,from,to,page(page,size))
-                    :supplies.findAllByFarm_UuidAndBuyer_UuidAndSupplyDateBetween(farm,buyerUuid,from,to,page(page,size));
-            return result.map(row->supplyResponse(row,test(row.getUuid())));
-        }
-        List<AavinMilkSupply> all = supplies.findAllByFarm_UuidAndSupplyDateBetweenOrderBySupplyDateAscSessionAsc(farm, from, to);
-        List<MilkProcurementDtos.SupplyResponse> filtered = all.stream()
-                .filter(row -> buyerUuid == null || row.getBuyer().getUuid().equals(buyerUuid))
-                .filter(row -> session == null || row.getSession() == session)
-                .map(row -> supplyResponse(row, test(row.getUuid())))
-                .filter(res -> companyUuid == null || companyUuid.equals(res.companyUuid()))
-                .sorted((a, b) -> b.createdAt().compareTo(a.createdAt()))
-                .toList();
-        Pageable pageable = page(page, size);
-        int start = (int) Math.min(pageable.getOffset(), filtered.size());
-        int end = Math.min(start + pageable.getPageSize(), filtered.size());
-        return new org.springframework.data.domain.PageImpl<>(filtered.subList(start, end), pageable, filtered.size());
+        return supplies(from, to, buyerUuid, companyUuid, session, null, page, size);
+    }
+
+    @Transactional(readOnly=true)
+    public Page<MilkProcurementDtos.SupplyResponse> supplies(LocalDate from,LocalDate to,UUID buyerUuid,
+            UUID companyUuid, AavinSession session, AavinVerificationStatus status, int page,int size) {
+        UUID farm=farmUuid();
+        if (from != null || to != null) range(from,to);
+        org.springframework.data.jpa.domain.Specification<AavinMilkSupply> spec = (root, query, cb) -> {
+            java.util.List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("farm").get("uuid"), farm));
+            if (from != null) predicates.add(cb.between(root.get("supplyDate"), from, to));
+            if (buyerUuid != null) predicates.add(cb.equal(root.get("buyer").get("uuid"), buyerUuid));
+            if (session != null) predicates.add(cb.equal(root.get("session"), session));
+            if (status != null) {
+                jakarta.persistence.criteria.Subquery<UUID> statusQuery = query.subquery(UUID.class);
+                jakarta.persistence.criteria.Root<AavinMilkTest> testRoot = statusQuery.from(AavinMilkTest.class);
+                statusQuery.select(testRoot.get("supply").get("uuid"))
+                        .where(cb.equal(testRoot.get("status"), status),
+                                cb.equal(testRoot.get("farm").get("uuid"), farm));
+                predicates.add(root.get("uuid").in(statusQuery));
+            }
+            if (companyUuid != null) predicates.add(cb.equal(root.get("buyer").get("company").get("uuid"), companyUuid));
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+        return supplies.findAll(spec, page(page, size)).map(row -> supplyResponse(row, test(row.getUuid())));
     }
     @Transactional(readOnly=true)
     public MilkProcurementDtos.SupplyResponse supply(UUID uuid) {
@@ -444,7 +454,8 @@ public class MilkProcurementService {
         if((request.type()==AavinAdjustmentType.BONUS || request.type()==AavinAdjustmentType.DEDUCTION)
                 && request.amount().signum()<0)
             throw new IllegalArgumentException("Bonus and deduction amounts must be positive; use ADJUSTMENT for a signed amount.");
-        if(payments.totalForSettlement(farm.getUuid(),settlement.getUuid()).signum()>0)
+        if(payments.existsByFarm_UuidAndSettlement_UuidAndVerificationStatusIn(farm.getUuid(),settlement.getUuid(),
+                List.of(PaymentVerificationStatus.VERIFIED,PaymentVerificationStatus.PENDING_VERIFICATION)))
             throw new ConflictException("Do not change a settlement after a payment has been recorded.");
         AavinAdjustment adjustment=new AavinAdjustment(); adjustment.setFarm(farm); adjustment.setSettlement(settlement);
         adjustment.setType(request.type()); adjustment.setAmount(money(request.amount()));
@@ -458,15 +469,45 @@ public class MilkProcurementService {
         if(settlement.getStatus()==AavinSettlementStatus.DISPUTED)
             throw new ConflictException("Payments cannot be recorded while the settlement is disputed.");
         BigDecimal received=payments.totalForSettlement(farm.getUuid(),settlement.getUuid());
+        BigDecimal pending=payments.pendingForSettlement(farm.getUuid(),settlement.getUuid());
         BigDecimal amount=money(request.amount());
-        if(received.add(amount).compareTo(settlement.getNetPayable())>0)
+        if(received.add(pending).add(amount).compareTo(settlement.getNetPayable())>0)
             throw new ConflictException("Payment exceeds the settlement's remaining balance.");
         AavinPayment payment=new AavinPayment(); payment.setFarm(farm); payment.setSettlement(settlement);
         payment.setTransactionNumber(transactionNumbers.next(farm, TransactionNumberType.RCP, request.paymentDate()));
         payment.setPaymentDate(request.paymentDate()); payment.setAmount(amount);
         payment.setPaymentReference(clean(request.paymentReference())); payment.setNotes(request.notes());
-        payment.setRecordedBy(currentUser.get()); payments.save(payment); recomputeSettlement(settlement);
+        payment.setRecordedBy(currentUser.get());
+        payment.setVerificationStatus(PaymentVerificationStatus.PENDING_VERIFICATION);
+        payments.save(payment);
         return settlementResponse(settlements.save(settlement));
+    }
+    @Transactional
+    public void verifyPayment(UUID paymentUuid,boolean verified,String reason) {
+        if(!currentUser.isAdmin(currentUser.get()))
+            throw new AccessDeniedException("Only administrators may verify payments.");
+        Farm farm=lockedFarm();
+        AavinPayment payment=payments.findByUuidAndFarm_Uuid(paymentUuid,farm.getUuid())
+                .orElseThrow(()->new NotFoundException("Procurement payment not found."));
+        if(payment.getVerificationStatus()!=PaymentVerificationStatus.PENDING_VERIFICATION)
+            throw new ConflictException("Only pending payments can be verified or rejected.");
+        AavinSettlement settlement=payment.getSettlement();
+        if(!verified) {
+            if(reason==null||reason.isBlank()) throw new IllegalArgumentException("A reason is required to reject a payment.");
+            payment.setVerificationStatus(PaymentVerificationStatus.REJECTED);
+            payment.setRejectionReason(reason.trim());
+        } else {
+            BigDecimal received=payments.totalForSettlement(farm.getUuid(),settlement.getUuid());
+            if(received.add(payment.getAmount()).compareTo(settlement.getNetPayable())>0)
+                throw new ConflictException("The payment now exceeds the settlement's remaining balance.");
+            payment.setVerificationStatus(PaymentVerificationStatus.VERIFIED);
+            payment.setVerifiedBy(currentUser.get());
+            payment.setVerifiedAt(java.time.Instant.now(clock));
+            payment.setRejectionReason(null);
+        }
+        payments.save(payment);
+        recomputeSettlement(settlement);
+        settlements.save(settlement);
     }
     @Transactional
     public MilkProcurementDtos.SettlementResponse settlementStatus(UUID uuid,MilkProcurementDtos.SettlementStateRequest request) {
@@ -529,6 +570,15 @@ public class MilkProcurementService {
     @Transactional(readOnly=true)
     public List<MilkProcurementDtos.ReportRow> report(String type,LocalDate from,LocalDate to) {
         range(from,to); UUID farm=farmUuid(); List<MilkProcurementDtos.ReportRow> rows=new ArrayList<>();
+        if (type.equals("all")) {
+            for (String transactionType : List.of("supplies", "settlements", "payments", "adjustments")) {
+                rows.addAll(report(transactionType, from, to));
+            }
+            rows.sort(java.util.Comparator.comparing(MilkProcurementDtos.ReportRow::date)
+                    .thenComparing(MilkProcurementDtos.ReportRow::category)
+                    .thenComparing(MilkProcurementDtos.ReportRow::centre));
+            return rows;
+        }
         if(List.of("supplies","sessions","quality","values","comparison").contains(type)) {
             supplies.findAllByFarm_UuidAndSupplyDateBetweenOrderBySupplyDateAscSessionAsc(farm,from,to).forEach(s->{
                 AavinMilkTest t=test(s.getUuid()); BigDecimal rate=effectiveEstimateRate(t);
@@ -536,17 +586,30 @@ public class MilkProcurementService {
                 BigDecimal amount=rate==null?null:t.getStatus()==AavinVerificationStatus.VERIFIED
                         && t.getAcceptedQuantity()!=null?money(t.getAcceptedQuantity().multiply(rate))
                         :money(s.getQuantity().multiply(rate));
+                BigDecimal reportFat=type.equals("comparison")
+                        ?difference(t.getFarmFat(),t.getAavinFat())
+                        :t.getAavinFat()!=null?t.getAavinFat():t.getFarmFat();
+                BigDecimal reportSnf=type.equals("comparison")
+                        ?difference(t.getFarmSnf(),t.getAavinSnf())
+                        :t.getAavinSnf()!=null?t.getAavinSnf():t.getFarmSnf();
                 rows.add(new MilkProcurementDtos.ReportRow(s.getSupplyDate(),category,s.getBuyer().getCentreName(),s.getSession().name(),
-                        s.getQuantity(),type.equals("comparison")?difference(t.getFarmFat(),t.getAavinFat()):t.getFarmFat(),
-                        type.equals("comparison")?difference(t.getFarmSnf(),t.getAavinSnf()):t.getFarmSnf(),rate,
+                        s.getQuantity(),reportFat,reportSnf,rate,
                         amount,t.getStatus().name(),s.getReceiptNumber()));
             });
         } else if(type.equals("payments")) {
             payments.findAllByFarm_UuidAndPaymentDateBetweenOrderByPaymentDateAscCreatedAtAsc(farm,from,to)
                     .forEach(payment->rows.add(new MilkProcurementDtos.ReportRow(payment.getPaymentDate(),"PAYMENT",
                             payment.getSettlement().getBuyer().getCentreName(),"",null,null,null,null,payment.getAmount(),
-                            payment.getSettlement().getStatus().name(),payment.getSettlement().getSettlementNumber()
+                            payment.getVerificationStatus().name(),payment.getSettlement().getSettlementNumber()
                                     +(payment.getPaymentReference()==null?"":" "+payment.getPaymentReference()))));
+        } else if(type.equals("adjustments")) {
+            adjustments.findAllByFarm_UuidAndSettlement_PeriodEndBetweenOrderBySettlement_PeriodEndAscCreatedAtAsc(
+                            farm,from,to)
+                    .forEach(adjustment->rows.add(new MilkProcurementDtos.ReportRow(
+                            adjustment.getSettlement().getPeriodEnd(),adjustment.getType().name(),
+                            adjustment.getSettlement().getBuyer().getCentreName(),"",null,null,null,null,
+                            adjustment.getAmount(),adjustment.getSettlement().getStatus().name(),
+                            adjustment.getSettlement().getSettlementNumber()+" "+adjustment.getDescription())));
         } else if(List.of("settlements","pending").contains(type)) {
             settlements.findAllByFarm_Uuid(farm).stream()
                     .filter(s->!s.getPeriodEnd().isBefore(from)&&!s.getPeriodStart().isAfter(to))
@@ -558,8 +621,27 @@ public class MilkProcurementService {
                                 s.getTotalAcceptedQuantity(),null,null,null,s.getNetPayable(),s.getStatus().name(),
                                 s.getSettlementNumber()+" received "+received+" outstanding "+outstanding));
                     });
-        } else throw new IllegalArgumentException("Report type must be supplies, sessions, quality, values, settlements, payments, pending, or comparison.");
+        } else throw new IllegalArgumentException("Report type must be all, supplies, sessions, quality, values, settlements, payments, adjustments, pending, or comparison.");
         return rows;
+    }
+
+    @Transactional(readOnly=true)
+    public byte[] reportPdf(String type,LocalDate from,LocalDate to) {
+        List<MilkProcurementDtos.ReportRow> rows=report(type,from,to);
+        List<String[]> table=new ArrayList<>();
+        table.add(new String[]{"DATE","TYPE","CENTRE","SESSION","QTY L","FAT %","SNF %","RATE","AMOUNT","STATUS","REFERENCE"});
+        rows.forEach(row->table.add(new String[]{row.date().toString(),row.category(),row.centre(),row.session(),
+                reportNumber(row.quantity()),reportNumber(row.fat()),reportNumber(row.snf()),reportNumber(row.rate()),
+                reportNumber(row.amount()),row.status(),row.reference()}));
+        return exports.buildCellPdf("RAXVORA FARMS PROCUREMENT STATEMENT",type.toUpperCase()+" | "+from+" to "+to,
+                List.of("Transactions included: "+rows.size(),
+                        "Generated: "+LocalDate.now(clock)),
+                table,List.of("All matching transaction rows for the selected report and date range are included."),
+                new float[]{58f,60f,90f,50f,50f,45f,45f,65f,70f,70f,167f});
+    }
+
+    private static String reportNumber(BigDecimal value) {
+        return value == null ? "" : DocumentExportService.num(value);
     }
 
     private RateMatch findRate(MilkBuyer buyer,LocalDate date,BigDecimal fat,BigDecimal snf) {
@@ -656,7 +738,7 @@ public class MilkProcurementService {
                 .findAllByFarm_UuidAndSettlement_UuidOrderByPaymentDateAscCreatedAtAsc(farm,s.getUuid()).stream()
                 .map(p->new MilkProcurementDtos.PaymentResponse(p.getUuid(),p.getPaymentDate(),p.getAmount(),
                         p.getPaymentReference(),p.getNotes(),p.getRecordedBy().getFullName(),p.getCreatedAt(),
-                        p.getTransactionNumber())).toList();
+                        p.getTransactionNumber(),p.getVerificationStatus())).toList();
         List<MilkProcurementDtos.AdjustmentResponse> adjustmentRows=adjustments.findAllByFarm_UuidAndSettlement_Uuid(farm,s.getUuid()).stream()
                 .map(a->new MilkProcurementDtos.AdjustmentResponse(a.getUuid(),a.getType(),a.getAmount(),a.getDescription(),
                         a.getRecordedBy().getFullName(),a.getCreatedAt())).toList();

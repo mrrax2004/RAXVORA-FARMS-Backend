@@ -135,17 +135,46 @@ class PhaseThreeApiTest {
                 .andExpect(jsonPath("$.invoiceNumber").value(org.hamcrest.Matchers.matchesPattern("INV-\\d{4}-\\d{6}")))
                 .andExpect(jsonPath("$.totalAmount").value(240))
                 .andExpect(jsonPath("$.unitPrice").value(48)).andExpect(jsonPath("$.originalUnitPrice").value(48))
-                .andExpect(jsonPath("$.paidAmount").value(20)).andExpect(jsonPath("$.paymentStatus").value("PARTIAL")).andReturn());
+                .andExpect(jsonPath("$.paidAmount").value(0)).andExpect(jsonPath("$.paymentStatus").value("UNPAID")).andReturn());
         mvc.perform(get("/api/milk/customers/{uuid}",customerUuid).header("Authorization",auth))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.outstandingBalance").value(220));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outstandingBalance").value(240));
         mvc.perform(post("/api/milk/payments").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("customerUuid",customerUuid,"saleUuid",sale.get("uuid").asText(),
                                 "paymentDate",today.toString(),"amount",221,"method","CASH"))))
                 .andExpect(status().isConflict());
-        mvc.perform(post("/api/milk/payments").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+        JsonNode customerPayment=json(mvc.perform(post("/api/milk/payments").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("customerUuid",customerUuid,"saleUuid",sale.get("uuid").asText(),
                                 "paymentDate",today.toString(),"amount",220,"method","CASH"))))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.verificationStatus").value("PENDING_VERIFICATION")).andReturn());
+        mvc.perform(get("/api/milk/customers/{uuid}",customerUuid).header("Authorization",auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outstandingBalance").value(240));
+        JsonNode customerPayments=json(mvc.perform(get("/api/milk/payments").header("Authorization",auth))
+                .andExpect(status().isOk()).andReturn());
+        String initialPaymentUuid=customerPayments.at("/content/1/uuid").asText();
+        mvc.perform(get("/api/finance/payments/review").header("Authorization",auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content.length()").value(2));
+        mvc.perform(post("/api/finance/payments/CUSTOMER/{uuid}/verification",initialPaymentUuid)
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",false))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/finance/payments/CUSTOMER/{uuid}/verification",initialPaymentUuid)
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/finance/payments/CUSTOMER/{uuid}/verification",initialPaymentUuid)
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",true))))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/milk/customers/{uuid}",customerUuid).header("Authorization",auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outstandingBalance").value(220));
+        mvc.perform(get("/api/milk/sales/{uuid}",sale.get("uuid").asText()).header("Authorization",auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.paidAmount").value(20))
+                .andExpect(jsonPath("$.paymentStatus").value("PARTIAL"));
+        mvc.perform(post("/api/finance/payments/CUSTOMER/{uuid}/verification",customerPayment.get("uuid").asText())
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",true))))
+                .andExpect(status().isNoContent());
         mvc.perform(get("/api/milk/customers/{uuid}",customerUuid).header("Authorization",auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.outstandingBalance").value(0));
         mvc.perform(get("/api/milk/sales/{uuid}",sale.get("uuid").asText()).header("Authorization",auth))

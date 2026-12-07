@@ -33,6 +33,18 @@ public class FinanceController {
 
     @GetMapping("/summary")
     public FinanceDtos.SummaryResponse summary() { return finance.summary(); }
+    @GetMapping("/payments/review")
+    public FinanceDtos.PaymentReviewPage paymentReview(@RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="4") int size) {
+        return finance.paymentReview(page,size);
+    }
+    @PostMapping("/payments/{source}/{uuid}/verification")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> verifyPayment(@PathVariable String source,@PathVariable UUID uuid,
+            @Valid @RequestBody FinanceDtos.PaymentVerificationRequest request) {
+        finance.verifyPayment(source,uuid,request);
+        return ResponseEntity.noContent().build();
+    }
     @GetMapping("/categories")
     public FinanceCategory[] categories() { return FinanceCategory.values(); }
     @GetMapping("/accounts")
@@ -48,13 +60,15 @@ public class FinanceController {
         return finance.updateAccountStatus(uuid,request);
     }
     @GetMapping("/transactions")
-    public java.util.List<FinanceDtos.TransactionResponse> transactions(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+    public org.springframework.data.domain.Page<FinanceDtos.TransactionResponse> transactions(
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) FinanceType type,
             @RequestParam(required=false) UUID accountUuid,
-            @RequestParam(required=false) FinanceCategory category) {
-        return finance.transactions(from, to, type, accountUuid, category);
+            @RequestParam(required=false) FinanceCategory category,
+            @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="4") int size) {
+        return finance.transactions(from, to, type, accountUuid, category, page, size);
     }
     @PostMapping("/transactions")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER','ACCOUNTANT')")

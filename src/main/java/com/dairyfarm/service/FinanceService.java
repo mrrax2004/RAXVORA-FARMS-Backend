@@ -5,13 +5,21 @@ import com.dairyfarm.exception.ConflictException;
 import com.dairyfarm.exception.NotFoundException;
 import com.dairyfarm.model.*;
 import com.dairyfarm.repository.*;
+import com.dairyfarm.model.PaymentVerificationStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +38,10 @@ public class FinanceService {
     private final FeedPurchaseRepository purchases;
     private final AavinSettlementRepository settlements;
     private final AavinPaymentRepository aavinPayments;
+    private final SupplierPaymentRepository supplierPayments;
+    private final MilkManagementService milkManagement;
+    private final MilkProcurementService milkProcurement;
+    private final InventoryService inventory;
     private final TransactionNumberService transactionNumbers;
     private final DocumentExportService exports;
     private final ReminderService reminders;
@@ -40,12 +52,59 @@ public class FinanceService {
             MilkSaleRepository sales, CustomerPaymentRepository customerPayments, MilkBillRepository milkBills,
             FeedPurchaseRepository purchases,
             AavinSettlementRepository settlements, AavinPaymentRepository aavinPayments,
+            SupplierPaymentRepository supplierPayments, MilkManagementService milkManagement,
+            MilkProcurementService milkProcurement, InventoryService inventory,
             TransactionNumberService transactionNumbers, DocumentExportService exports,
             ReminderService reminders, Clock clock) {
         this.accounts=accounts; this.transactions=transactions; this.templates=templates; this.farms=farms;
         this.currentUser=currentUser; this.sales=sales; this.customerPayments=customerPayments; this.milkBills=milkBills;
         this.purchases=purchases; this.settlements=settlements; this.aavinPayments=aavinPayments;
+        this.supplierPayments=supplierPayments; this.milkManagement=milkManagement;
+        this.milkProcurement=milkProcurement; this.inventory=inventory;
         this.transactionNumbers=transactionNumbers; this.exports=exports; this.reminders=reminders; this.clock=clock;
+    }
+
+    @Transactional(readOnly=true)
+    public FinanceDtos.PaymentReviewPage paymentReview(int requestedPage,int requestedSize) {
+        int page=Math.clamp(requestedPage,0,99), size=Math.clamp(requestedSize,4,100);
+        int fetchSize=(page+1)*size;
+        UUID farm=farmUuid();
+        Pageable pageable=PageRequest.of(0,fetchSize,Sort.by(Sort.Direction.DESC,"createdAt"));
+        Page<CustomerPayment> customerPage=customerPayments.findAllByFarm_UuidAndVerificationStatusOrderByCreatedAtDesc(
+                farm,PaymentVerificationStatus.PENDING_VERIFICATION,pageable);
+        Page<AavinPayment> aavinPage=aavinPayments.findAllByFarm_UuidAndVerificationStatusOrderByCreatedAtDesc(
+                farm,PaymentVerificationStatus.PENDING_VERIFICATION,pageable);
+        Page<SupplierPayment> supplierPage=supplierPayments.findAllByFarm_UuidAndVerificationStatusOrderByCreatedAtDesc(
+                farm,PaymentVerificationStatus.PENDING_VERIFICATION,pageable);
+        List<FinanceDtos.PaymentReviewRow> rows=new ArrayList<>();
+        customerPage.getContent().forEach(p->rows.add(new FinanceDtos.PaymentReviewRow(p.getUuid(),"CUSTOMER",
+                p.getCustomer().getName()+" · "+(p.getSale()!=null?p.getSale().getInvoiceNumber()
+                        :p.getBill()!=null?p.getBill().getInvoiceNumber():"Customer account"),
+                p.getPaymentDate(),p.getAmount(),p.getMethod().name(),p.getTransactionReference(),
+                p.getReceivedBy().getFullName(),p.getVerificationStatus(),p.getCreatedAt())));
+        aavinPage.getContent().forEach(p->rows.add(new FinanceDtos.PaymentReviewRow(p.getUuid(),"PROCUREMENT",
+                p.getSettlement().getBuyer().getCentreName()+" · "+p.getSettlement().getSettlementNumber(),
+                p.getPaymentDate(),p.getAmount(),"BANK",p.getPaymentReference(),p.getRecordedBy().getFullName(),
+                p.getVerificationStatus(),p.getCreatedAt())));
+        supplierPage.getContent().forEach(p->rows.add(new FinanceDtos.PaymentReviewRow(p.getUuid(),"SUPPLIER",
+                p.getPurchase().getSupplier().getName()+" · "+p.getPurchase().getInvoiceNumber(),
+                p.getPaymentDate(),p.getAmount(),p.getPaymentMethod(),p.getReferenceNumber(),
+                p.getRecordedBy().getFullName(),p.getVerificationStatus(),p.getCreatedAt())));
+        rows.sort(Comparator.comparing(FinanceDtos.PaymentReviewRow::createdAt).reversed());
+        int start=Math.min(page*size,rows.size()), end=Math.min(start+size,rows.size());
+        long total=customerPage.getTotalElements()+aavinPage.getTotalElements()+supplierPage.getTotalElements();
+        int totalPages=(int)Math.ceil((double)total/size);
+        return new FinanceDtos.PaymentReviewPage(rows.subList(start,end),page,size,total,totalPages);
+    }
+
+    @Transactional
+    public void verifyPayment(String source,UUID paymentUuid,FinanceDtos.PaymentVerificationRequest request) {
+        switch(source.toUpperCase(java.util.Locale.ROOT)) {
+            case "CUSTOMER" -> milkManagement.verifyPayment(paymentUuid,request.verified(),request.reason());
+            case "PROCUREMENT" -> milkProcurement.verifyPayment(paymentUuid,request.verified(),request.reason());
+            case "SUPPLIER" -> inventory.verifySupplierPayment(paymentUuid,request.verified(),request.reason());
+            default -> throw new IllegalArgumentException("Payment source must be CUSTOMER, PROCUREMENT, or SUPPLIER.");
+        }
     }
 
     @Transactional(readOnly=true)
@@ -80,13 +139,26 @@ public class FinanceService {
     @Transactional(readOnly=true)
     public List<FinanceDtos.TransactionResponse> transactions(LocalDate from, LocalDate to,
             FinanceType type, UUID accountUuid, FinanceCategory category) {
+        return transactions(from, to, type, accountUuid, category, 0, 4).getContent();
+    }
+
+    @Transactional(readOnly=true)
+    public Page<FinanceDtos.TransactionResponse> transactions(LocalDate from, LocalDate to,
+            FinanceType type, UUID accountUuid, FinanceCategory category, int page, int size) {
         validateRange(from,to);
-        return transactions.findAllByFarm_UuidAndDateBetweenOrderByDateDescCreatedAtDesc(farmUuid(),from,to)
-                .stream()
-                .filter(row -> type == null || row.getType() == type)
-                .filter(row -> accountUuid == null || row.getAccount().getUuid().equals(accountUuid))
-                .filter(row -> category == null || row.getCategory() == category)
-                .map(this::transactionResponse).toList();
+        Pageable pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100),
+                Sort.by(Sort.Direction.DESC, "date").and(Sort.by(Sort.Direction.DESC, "createdAt")));
+        Specification<FinanceTransaction> spec = (root, query, cb) -> {
+            java.util.List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("farm").get("uuid"), farmUuid()));
+            predicates.add(cb.between(root.get("date"), from, to));
+            if (type != null) predicates.add(cb.equal(root.get("type"), type));
+            if (accountUuid != null) predicates.add(cb.equal(root.get("account").get("uuid"), accountUuid));
+            if (category != null) predicates.add(cb.equal(root.get("category"), category));
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        Page<FinanceTransaction> rows = transactions.findAll(spec, pageable);
+        return rows.map(this::transactionResponse);
     }
 
     @Transactional

@@ -5,6 +5,7 @@ import com.dairyfarm.model.FinanceCategory;
 import com.dairyfarm.model.FinanceFrequency;
 import com.dairyfarm.model.FinanceTemplateStatus;
 import com.dairyfarm.model.FinanceType;
+import com.dairyfarm.model.PaymentVerificationStatus;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -47,4 +48,10 @@ public final class FinanceDtos {
             BigDecimal openingBalance, BigDecimal totalIncome, BigDecimal totalExpense,
             BigDecimal currentBalance, long transactionCount, boolean active) {}
     public record GenerationResponse(int generated, LocalDate generatedThrough) {}
+    public record PaymentReviewRow(UUID uuid, String source, String target, LocalDate paymentDate,
+            BigDecimal amount, String method, String reference, String recordedBy,
+            PaymentVerificationStatus status, Instant createdAt) {}
+    public record PaymentReviewPage(java.util.List<PaymentReviewRow> content, int page, int size,
+            long totalElements, int totalPages) {}
+    public record PaymentVerificationRequest(boolean verified, @Size(max=1000) String reason) {}
 }

@@ -130,7 +130,8 @@ public class MobileSyncService {
             }
         }
         BigDecimal cash=payments.findAllByFarm_UuidAndPaymentDateBetween(currentUser.farmUuid(),date,date).stream()
-                .filter(p->p.getMethod()==PaymentMethod.CASH).map(CustomerPayment::getAmount)
+                .filter(p->p.getMethod()==PaymentMethod.CASH
+                        &&p.getVerificationStatus()==PaymentVerificationStatus.VERIFIED).map(CustomerPayment::getAmount)
                 .reduce(BigDecimal.ZERO,BigDecimal::add);
         BigDecimal supplyValue=BigDecimal.ZERO;
         long pending=0;

@@ -77,10 +77,22 @@ class MilkBillPeriodApiTest {
         mvc.perform(get("/api/milk/bills/{uuid}", rollingBill.get("uuid").asText()).header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.adjustmentAmount").value(2))
                 .andExpect(jsonPath("$.amountDue").value(12)).andExpect(jsonPath("$.adjustments.length()").value(1));
-        mvc.perform(post("/api/milk/payments").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+        JsonNode pendingBillPayment=json(mvc.perform(post("/api/milk/payments").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("customerUuid", rollingCustomer, "billUuid", rollingBill.get("uuid").asText(),
                                 "paymentDate", today.toString(), "amount", 12, "method", "CASH"))))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.verificationStatus").value("PENDING_VERIFICATION"))
+                .andReturn().getResponse().getContentAsString());
+        mvc.perform(get("/api/milk/bills/{uuid}", rollingBill.get("uuid").asText()).header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.paidAmount").value(0))
+                .andExpect(jsonPath("$.outstandingBalance").value(12));
+        mvc.perform(post("/api/finance/payments/CUSTOMER/{uuid}/verification", pendingBillPayment.get("uuid").asText())
+                        .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified", true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/milk/bills/{uuid}", rollingBill.get("uuid").asText()).header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.paidAmount").value(12))
+                .andExpect(jsonPath("$.outstandingBalance").value(0))
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"));
         mvc.perform(post("/api/milk/bills/generate").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("customerUuid", rollingCustomer, "periodDate", today.toString()))))
                 .andExpect(status().isBadRequest());

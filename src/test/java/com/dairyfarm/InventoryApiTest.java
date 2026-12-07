@@ -67,7 +67,7 @@ class InventoryApiTest {
                                 "purchaseDate", today.toString(), "quantity", 20, "unitPrice", 4,
                                 "invoiceNumber", "FEED-100", "initialPayment", 20))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalAmount").value(80))
-                .andExpect(jsonPath("$.outstanding").value(60)).andReturn());
+                .andExpect(jsonPath("$.outstanding").value(80)).andReturn());
         mvc.perform(post("/api/inventory/items/{uuid}/adjustments", feed.get("uuid").asText())
                         .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("quantity", 1, "type", "WASTAGE", "reason", "Damaged feed"))))
@@ -82,7 +82,19 @@ class InventoryApiTest {
         mvc.perform(post("/api/inventory/purchases/{uuid}/payments", purchase.get("uuid").asText())
                         .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("paymentDate", today.toString(), "amount", 30, "paymentMethod", "CASH"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.outstanding").value(30));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outstanding").value(80));
+        JsonNode supplierPaymentRows=json(mvc.perform(get("/api/inventory/purchases/{uuid}/payments",purchase.get("uuid").asText())
+                        .header("Authorization",auth))
+                .andExpect(status().isOk()).andReturn());
+        mvc.perform(post("/api/finance/payments/SUPPLIER/{uuid}/verification",supplierPaymentRows.get(0).get("uuid").asText())
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON).content(body(Map.of("verified",true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/finance/payments/SUPPLIER/{uuid}/verification",supplierPaymentRows.get(1).get("uuid").asText())
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON).content(body(Map.of("verified",true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/inventory/purchases").header("Authorization",auth)
+                        .param("from",today.toString()).param("to",today.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].outstanding").value(30));
 
         JsonNode consumption = json(mvc.perform(post("/api/inventory/consumptions").header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)

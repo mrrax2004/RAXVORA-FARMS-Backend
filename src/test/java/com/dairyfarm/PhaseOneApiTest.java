@@ -3,11 +3,13 @@ package com.dairyfarm;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.dairyfarm.repository.RefreshSessionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -37,6 +39,7 @@ class PhaseOneApiTest {
             .encodeToString(new java.security.SecureRandom().generateSeed(48));
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
+    @Autowired private RefreshSessionRepository refreshSessions;
     @DynamicPropertySource
     static void jwtSecret(DynamicPropertyRegistry registry) {
         registry.add("JWT_SECRET", () -> TEST_JWT_SECRET);
@@ -95,8 +98,96 @@ class PhaseOneApiTest {
                 .andReturn().getResponse().getContentAsString();
         String photoUrl = mapper.readTree(uploadResponse).get("url").asText();
         mvc.perform(get(photoUrl).header("Authorization", bearer(adminToken))).andExpect(status().isOk());
+        mvc.perform(patch("/api/milk/animals/{uuid}/lactation", animalUuid)
+                        .header("Authorization", bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lactating\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/milk/production").header("Authorization", bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"animalUuid\":\"" + animalUuid + "\",\"productionDate\":\""
+                                + java.time.LocalDate.now() + "\","
+                                + "\"session\":\"MORNING\",\"quantity\":18.50,\"notes\":\"Profile test production\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/animals/{uuid}/performance", animalUuid).header("Authorization", bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cow.uuid").value(animalUuid))
+                .andExpect(jsonPath("$.totalRecordedMilk").value(18.50))
+                .andExpect(jsonPath("$.averageDailyMilk").value(18.50))
+                .andExpect(jsonPath("$.peakDailyMilk").value(18.50))
+                .andExpect(jsonPath("$.calvingCount").value(0))
+                .andExpect(jsonPath("$.milkQualityStatus").value("Milk quality not recorded in the existing cow/yield entities"));
+        mvc.perform(get("/api/animals/{uuid}/report.pdf", animalUuid).header("Authorization", bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentType(MediaType.APPLICATION_PDF));
         mvc.perform(post("/api/auth/logout").header("Authorization", bearer(adminToken))).andExpect(status().isNoContent());
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(adminToken))).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rotatesDeviceRefreshTokensAndRevokesOnlyTheCurrentSession() throws Exception {
+        String loginBody = "{\"username\":\"test-admin\",\"password\":\"secure-test-password-123\"}";
+        JsonNode mobileOne = mapper.readTree(mvc.perform(post("/api/auth/login")
+                        .header("X-Client-Type", "mobile").contentType(MediaType.APPLICATION_JSON).content(loginBody))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn().getResponse().getContentAsString());
+        JsonNode mobileTwo = mapper.readTree(mvc.perform(post("/api/auth/login")
+                        .header("X-Client-Type", "mobile").contentType(MediaType.APPLICATION_JSON).content(loginBody))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String firstAccess = mobileOne.get("token").asText();
+        String firstRefresh = mobileOne.get("refreshToken").asText();
+        String secondAccess = mobileTwo.get("token").asText();
+        String secondRefresh = mobileTwo.get("refreshToken").asText();
+
+        java.time.Instant refreshExpiry = java.time.Instant.parse(mobileOne.get("refreshExpiresAt").asText());
+        org.junit.jupiter.api.Assertions.assertTrue(refreshExpiry.isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(179))));
+        org.junit.jupiter.api.Assertions.assertTrue(refreshExpiry.isBefore(java.time.Instant.now().plus(java.time.Duration.ofDays(181))));
+        JsonNode accessClaims = mapper.readTree(java.util.Base64.getUrlDecoder()
+                .decode(firstAccess.split("\\.")[1]));
+        org.junit.jupiter.api.Assertions.assertTrue(accessClaims.get("exp").asLong()
+                - accessClaims.get("iat").asLong() <= java.time.Duration.ofMinutes(30).toSeconds());
+        org.junit.jupiter.api.Assertions.assertTrue(refreshSessions.findAll().stream()
+                .noneMatch(session -> session.getTokenHash().equals(firstRefresh)
+                        || session.getTokenHash().equals(secondRefresh)));
+
+        JsonNode rotated = mapper.readTree(mvc.perform(post("/api/auth/refresh")
+                        .header("X-Client-Type", "mobile").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + firstRefresh + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn().getResponse().getContentAsString());
+        String rotatedAccess = rotated.get("token").asText();
+        String rotatedRefresh = rotated.get("refreshToken").asText();
+        org.junit.jupiter.api.Assertions.assertNotEquals(firstRefresh, rotatedRefresh);
+        mvc.perform(post("/api/auth/refresh").header("X-Client-Type", "mobile")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"" + firstRefresh + "\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(get("/api/auth/me").header("Authorization", bearer(firstAccess)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/auth/logout").header("Authorization", bearer(rotatedAccess)))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/auth/refresh").header("X-Client-Type", "mobile")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"" + rotatedRefresh + "\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").header("Authorization", bearer(rotatedAccess)))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").header("Authorization", bearer(secondAccess)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/auth/refresh").header("X-Client-Type", "mobile")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"" + secondRefresh + "\"}"))
+                .andExpect(status().isOk());
+
+        MvcResult webLogin = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(loginBody))
+                .andExpect(status().isOk()).andReturn();
+        String cookie = webLogin.getResponse().getHeader("Set-Cookie");
+        org.junit.jupiter.api.Assertions.assertTrue(cookie.contains("HttpOnly"));
+        org.junit.jupiter.api.Assertions.assertTrue(cookie.contains("SameSite=Lax"));
+        jakarta.servlet.http.Cookie requestCookie = new jakarta.servlet.http.Cookie(
+                "raxvora_refresh", cookie.substring("raxvora_refresh=".length(), cookie.indexOf(';')));
+        mvc.perform(post("/api/auth/refresh").cookie(requestCookie).header("X-Client-Type", "web")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.refreshToken").doesNotExist());
     }
 
     private static String bearer(String token) { return "Bearer " + token; }

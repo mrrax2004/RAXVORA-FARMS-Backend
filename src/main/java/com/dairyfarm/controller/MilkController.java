@@ -53,10 +53,10 @@ public class MilkController {
     }
     @GetMapping("/production")
     public Page<PhaseThreeDtos.ProductionResponse> production(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) UUID animalUuid, @RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) { return milk.production(from,to,animalUuid,page,size); }
+            @RequestParam(defaultValue="4") int size) { return milk.production(from,to,animalUuid,page,size); }
     @PatchMapping("/production/{uuid}")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public PhaseThreeDtos.ProductionResponse correctProduction(@PathVariable UUID uuid,
@@ -73,16 +73,16 @@ public class MilkController {
     // Legacy collection rows remain readable; production entries are now the only farm stock intake.
     @GetMapping("/collections")
     public Page<PhaseThreeDtos.CollectionResponse> collections(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) {
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="4") int size) {
         return milk.collections(from,to,page,size);
     }
     @GetMapping("/stock")
     public PhaseThreeDtos.StockResponse stock() { return milk.stock(); }
     @GetMapping("/stock/transactions")
     public Page<PhaseThreeDtos.StockTransactionResponse> stockTransactions(@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) { return milk.stockTransactions(page,size); }
+            @RequestParam(defaultValue="4") int size) { return milk.stockTransactions(page,size); }
     @PostMapping("/stock/opening")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public PhaseThreeDtos.StockResponse openingStock(@Valid @RequestBody PhaseThreeDtos.StockAdjustment request) { return milk.openingStock(request); }
@@ -96,7 +96,7 @@ public class MilkController {
     @GetMapping("/customers")
     public Page<PhaseThreeDtos.CustomerResponse> customers(@RequestParam(required=false) String search,
             @RequestParam(required=false) CustomerStatus status, @RequestParam(required=false) CustomerType type,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="4") int size) {
         return milk.customers(search,status,type,page,size);
     }
     @GetMapping("/customers/{uuid}")
@@ -142,9 +142,9 @@ public class MilkController {
     @PostMapping("/sales")
     public PhaseThreeDtos.SaleResponse createSale(@Valid @RequestBody PhaseThreeDtos.SaleRequest request) { return milk.createSale(request); }
     @GetMapping("/sales")
-    public Page<PhaseThreeDtos.SaleResponse> sales(@RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(required=false) UUID customerUuid,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+    public Page<PhaseThreeDtos.SaleResponse> sales(@RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(required=false) UUID customerUuid,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="4") int size) {
         return milk.sales(from,to,customerUuid,page,size);
     }
     @GetMapping("/sales/{uuid}")
@@ -159,8 +159,8 @@ public class MilkController {
     }
     @GetMapping("/sales/download")
     public ResponseEntity<byte[]> downloadSalesBulk(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) UUID customerUuid,
             @RequestParam(defaultValue="pdf") String format) {
         byte[] bytes = milk.exportSalesBulk(from, to, customerUuid, format);
@@ -175,10 +175,10 @@ public class MilkController {
     }
     @GetMapping("/bills")
     public Page<PhaseThreeDtos.MilkBillResponse> milkBills(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) UUID customerUuid, @RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) {
+            @RequestParam(defaultValue="4") int size) {
         return milk.milkBills(from,to,customerUuid,page,size);
     }
     @GetMapping("/bills/{uuid}")
@@ -191,8 +191,8 @@ public class MilkController {
     }
     @GetMapping("/bills/download")
     public ResponseEntity<byte[]> downloadMilkBillsBulk(
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required=false) UUID customerUuid,
             @RequestParam(defaultValue="pdf") String format) {
         byte[] bytes = milk.exportMilkBillsBulk(from, to, customerUuid, format);
@@ -214,7 +214,7 @@ public class MilkController {
             @Valid @RequestBody PhaseThreeDtos.SubscriptionRequest request) { return milk.updateSubscription(uuid,request); }
     @GetMapping("/subscriptions")
     public Page<PhaseThreeDtos.SubscriptionResponse> subscriptions(@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) { return milk.subscriptions(page,size); }
+            @RequestParam(defaultValue="4") int size) { return milk.subscriptions(page,size); }
     @PatchMapping("/subscriptions/{uuid}/status")
     public PhaseThreeDtos.SubscriptionResponse subscriptionStatus(@PathVariable UUID uuid,
             @Valid @RequestBody PhaseThreeDtos.SubscriptionStatusRequest request) { return milk.subscriptionStatus(uuid,request.status()); }
@@ -223,9 +223,9 @@ public class MilkController {
         return new GeneratedDeliveries(milk.generateDeliveries(request.date()));
     }
     @GetMapping("/deliveries")
-    public Page<PhaseThreeDtos.DeliveryResponse> deliveries(@RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="20") int size) { return milk.deliveries(from,to,page,size); }
+    public Page<PhaseThreeDtos.DeliveryResponse> deliveries(@RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="4") int size) { return milk.deliveries(from,to,page,size); }
     @PatchMapping("/deliveries/{uuid}")
     public PhaseThreeDtos.DeliveryResponse updateDelivery(@PathVariable UUID uuid,@Valid @RequestBody PhaseThreeDtos.DeliveryUpdate request) {
         return milk.updateDelivery(uuid,request);
@@ -234,9 +234,9 @@ public class MilkController {
     @PostMapping("/payments")
     public PhaseThreeDtos.PaymentResponse payment(@Valid @RequestBody PhaseThreeDtos.PaymentRequest request) { return milk.payment(request); }
     @GetMapping("/payments")
-    public Page<PhaseThreeDtos.PaymentResponse> payments(@RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(required=false) UUID customerUuid,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+    public Page<PhaseThreeDtos.PaymentResponse> payments(@RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,@RequestParam(required=false) UUID customerUuid,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="4") int size) {
         return milk.payments(from,to,customerUuid,page,size);
     }
 

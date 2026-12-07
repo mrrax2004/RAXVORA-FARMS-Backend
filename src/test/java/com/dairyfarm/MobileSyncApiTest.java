@@ -237,6 +237,17 @@ class MobileSyncApiTest {
                         .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("paymentDate",today.toString(),"amount",100,
                                 "paymentReference","PARTIAL-1"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remainingBalance").value(148.5))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        JsonNode pendingProcurementPayment=json(mvc.perform(get("/api/procurement/settlements/{uuid}",settlement.get("uuid").asText())
+                        .header("Authorization",auth)).andExpect(status().isOk()).andReturn());
+        mvc.perform(post("/api/finance/payments/PROCUREMENT/{uuid}/verification",
+                        pendingProcurementPayment.at("/payments/0/uuid").asText())
+                        .header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(Map.of("verified",true))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/procurement/settlements/{uuid}",settlement.get("uuid").asText())
+                        .header("Authorization",auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.remainingBalance").value(48.5))
                 .andExpect(jsonPath("$.status").value("PARTIALLY_PAID"));
 
@@ -263,9 +274,9 @@ class MobileSyncApiTest {
                 .andExpect(jsonPath("$.todayCompanySupply").value(8))
                 .andExpect(jsonPath("$.pendingRateVerification").value(0))
                 .andExpect(jsonPath("$.companySupplyValue").value(148.5))
-                .andExpect(jsonPath("$.cashCollected").value(260))
-                .andExpect(jsonPath("$.creditSales").value(66))
-                .andExpect(jsonPath("$.customerOutstanding").value(46));
+                .andExpect(jsonPath("$.cashCollected").value(0))
+                .andExpect(jsonPath("$.creditSales").value(96))
+                .andExpect(jsonPath("$.customerOutstanding").value(336));
         org.junit.jupiter.api.Assertions.assertNotNull(syncedSale.get("results").get(0).get("serverRecordUuid"));
     }
 

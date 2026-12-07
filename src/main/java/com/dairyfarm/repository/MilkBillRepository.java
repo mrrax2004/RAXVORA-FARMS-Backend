@@ -10,6 +10,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MilkBillRepository extends JpaRepository<MilkBill, UUID> {
+    Page<MilkBill> findAllByFarm_UuidOrderByPeriodStartDescCreatedAtDesc(UUID farm, Pageable pageable);
     java.util.List<MilkBill> findAllByFarm_Uuid(UUID farm);
     Optional<MilkBill> findByFarm_UuidAndCustomer_UuidAndBillingFrequencyAndPeriodStartAndPeriodEnd(
             UUID farm, UUID customer, MilkBillingFrequency frequency, LocalDate start, LocalDate end);

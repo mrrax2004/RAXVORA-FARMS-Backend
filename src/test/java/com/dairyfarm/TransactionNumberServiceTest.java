@@ -5,10 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dairyfarm.model.AppUser;
+import com.dairyfarm.model.Customer;
+import com.dairyfarm.model.CustomerPayment;
+import com.dairyfarm.model.CustomerType;
 import com.dairyfarm.model.Farm;
 import com.dairyfarm.model.MilkStockTransaction;
 import com.dairyfarm.model.MilkStockTransactionType;
+import com.dairyfarm.model.PaymentMethod;
 import com.dairyfarm.model.TransactionNumberType;
+import com.dairyfarm.repository.CustomerPaymentRepository;
+import com.dairyfarm.repository.CustomerRepository;
 import com.dairyfarm.repository.FarmRepository;
 import com.dairyfarm.repository.MilkStockTransactionRepository;
 import com.dairyfarm.repository.UserRepository;
@@ -51,6 +57,8 @@ class TransactionNumberServiceTest {
     @Autowired private TransactionNumberService numbers;
     @Autowired private FarmRepository farms;
     @Autowired private UserRepository users;
+    @Autowired private CustomerRepository customers;
+    @Autowired private CustomerPaymentRepository customerPayments;
     @Autowired private MilkStockTransactionRepository stockTransactions;
     @Autowired private PlatformTransactionManager transactionManager;
 
@@ -129,6 +137,43 @@ class TransactionNumberServiceTest {
                 stockTransactions.saveAndFlush(stockRow(farm, user, duplicate)));
         assertThrows(DataIntegrityViolationException.class, () -> new TransactionTemplate(transactionManager)
                 .executeWithoutResult(status -> stockTransactions.saveAndFlush(stockRow(farm, user, duplicate))));
+    }
+
+    @Test
+    void advancesASequencePastExistingNumbersWhenItsCounterWasNotSeeded() {
+        Farm farm = testFarm();
+        AppUser user = users.findByUsername("transaction-number-admin").orElseThrow();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                stockTransactions.saveAndFlush(stockRow(farm, user, "MST-1999-000007")));
+
+        assertEquals("MST-1999-000008", allocate(farm, TransactionNumberType.MST, LocalDate.of(1999, 6, 15)));
+    }
+
+    @Test
+    void advancesReceiptSequencePastAnExistingSubscriptionPayment() {
+        Farm farm = testFarm();
+        AppUser user = users.findByUsername("transaction-number-admin").orElseThrow();
+        LocalDate paymentDate = LocalDate.of(1999, 9, 15);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Customer customer = new Customer();
+            customer.setFarm(farm);
+            customer.setName("Receipt Sequence Test");
+            customer.setType(CustomerType.HOTEL);
+            customer.setStartDate(paymentDate);
+            customer = customers.saveAndFlush(customer);
+
+            CustomerPayment payment = new CustomerPayment();
+            payment.setFarm(farm);
+            payment.setCustomer(customer);
+            payment.setPaymentDate(paymentDate);
+            payment.setAmount(BigDecimal.ONE);
+            payment.setMethod(PaymentMethod.CASH);
+            payment.setReceivedBy(user);
+            payment.setTransactionNumber("RCP-1999-000009");
+            customerPayments.saveAndFlush(payment);
+        });
+
+        assertEquals("RCP-1999-000010", allocate(farm, TransactionNumberType.RCP, paymentDate));
     }
 
     private Farm testFarm() {

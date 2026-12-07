@@ -7,6 +7,8 @@ import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.io.DecodingException;
 import io.jsonwebtoken.security.Keys;
 import java.util.Date;
+import java.util.UUID;
+import java.time.Duration;
 import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -31,12 +33,13 @@ public class JwtService {
         }
         this.key = Keys.hmacShaKeyFor(decodedSecret);
         if (expiration < 1) throw new IllegalArgumentException("JWT_EXPIRATION_MS must be greater than zero.");
-        this.expiration = expiration;
+        this.expiration = Math.min(expiration, Duration.ofMinutes(30).toMillis());
     }
-    public String generate(AppUser user) {
+    public String generate(AppUser user, UUID sessionId) {
         Date now = new Date();
         return Jwts.builder().subject(user.getUsername()).issuedAt(now)
                 .claim("tokenVersion", user.getTokenVersion())
+                .claim("sessionId", sessionId.toString())
                 .expiration(new Date(now.getTime() + expiration))
                 .signWith(key).compact();
     }
@@ -45,6 +48,9 @@ public class JwtService {
     }
     public long tokenVersion(String token) {
         return claims(token).get("tokenVersion", Long.class);
+    }
+    public UUID sessionId(String token) {
+        return UUID.fromString(claims(token).get("sessionId", String.class));
     }
     private Claims claims(String token) {
         return Jwts.parser().verifyWith(key).build()

@@ -122,8 +122,8 @@ public class InventoryService {
         if(paid.compareTo(total)>0) throw new IllegalArgumentException("Initial payment cannot exceed the purchase total.");
         FeedPurchase purchase=new FeedPurchase(); purchase.setFarm(farm); purchase.setSupplier(supplier); purchase.setItem(item);
         purchase.setPurchaseDate(request.purchaseDate()); purchase.setQuantity(qty); purchase.setUnitPrice(unitPrice);
-        purchase.setTotalAmount(total); purchase.setInvoiceNumber(invoice); purchase.setAmountPaid(paid);
-        purchase.setPaymentStatus(paymentStatus(total,paid)); purchase.setPaymentMethod(clean(request.paymentMethod()));
+        purchase.setTotalAmount(total); purchase.setInvoiceNumber(invoice); purchase.setAmountPaid(ZERO);
+        purchase.setPaymentStatus(paymentStatus(total,ZERO)); purchase.setPaymentMethod(clean(request.paymentMethod()));
         purchase.setNotes(clean(request.notes())); purchase.setCreatedBy(currentUser.get());
         purchase=purchases.save(purchase);
         item.setCurrentStock(quantity(item.getCurrentStock().add(qty)));
@@ -139,15 +139,43 @@ public class InventoryService {
     public InventoryDtos.PurchaseResponse payPurchase(UUID uuid,InventoryDtos.SupplierPaymentRequest request) {
         requireManagerOrAccountant(); Farm farm=lockedFarm(); FeedPurchase purchase=purchase(uuid);
         BigDecimal amount=money(request.amount());
-        if(purchase.getAmountPaid().add(amount).compareTo(purchase.getTotalAmount())>0)
+        BigDecimal pending=supplierPayments.pendingForPurchase(farm.getUuid(),purchase.getUuid());
+        if(purchase.getAmountPaid().add(pending).add(amount).compareTo(purchase.getTotalAmount())>0)
             throw new ConflictException("Payment exceeds the purchase's outstanding balance.");
         if(request.paymentDate().isAfter(today())) throw new IllegalArgumentException("Payment date cannot be in the future.");
-        purchase.setAmountPaid(money(purchase.getAmountPaid().add(amount)));
-        purchase.setPaymentStatus(paymentStatus(purchase.getTotalAmount(),purchase.getAmountPaid()));
-        purchases.save(purchase);
         recordSupplierPayment(farm,purchase,request.paymentDate(),amount,request.paymentMethod().name(),
                 clean(request.referenceNumber()));
         return purchaseResponse(purchase);
+    }
+    @Transactional
+    public void verifySupplierPayment(UUID paymentUuid,boolean verified,String reason) {
+        AppUser actor=currentUser.get();
+        if(!currentUser.isAdmin(actor))
+            throw new org.springframework.security.access.AccessDeniedException("Only administrators may verify payments.");
+        Farm farm=lockedFarm();
+        SupplierPayment payment=supplierPayments.findByUuidAndFarm_Uuid(paymentUuid,farm.getUuid())
+                .orElseThrow(()->new NotFoundException("Supplier payment not found."));
+        if(payment.getVerificationStatus()!=PaymentVerificationStatus.PENDING_VERIFICATION)
+            throw new ConflictException("Only pending payments can be verified or rejected.");
+        if(!verified) {
+            if(reason==null||reason.isBlank()) throw new IllegalArgumentException("A reason is required to reject a payment.");
+            payment.setVerificationStatus(PaymentVerificationStatus.REJECTED);
+            payment.setRejectionReason(reason.trim());
+            supplierPayments.save(payment);
+            return;
+        }
+        FeedPurchase purchase=payment.getPurchase();
+        BigDecimal paid=money(purchase.getAmountPaid().add(payment.getAmount()));
+        if(paid.compareTo(purchase.getTotalAmount())>0)
+            throw new ConflictException("The payment now exceeds the supplier purchase's remaining balance.");
+        payment.setVerificationStatus(PaymentVerificationStatus.VERIFIED);
+        payment.setVerifiedBy(actor);
+        payment.setVerifiedAt(java.time.Instant.now(clock));
+        payment.setRejectionReason(null);
+        supplierPayments.save(payment);
+        purchase.setAmountPaid(paid);
+        purchase.setPaymentStatus(paymentStatus(purchase.getTotalAmount(),paid));
+        purchases.save(purchase);
     }
     @Transactional(readOnly=true)
     public List<InventoryDtos.PurchaseResponse> purchases(LocalDate from,LocalDate to) {
@@ -160,7 +188,8 @@ public class InventoryService {
         purchase(purchaseUuid);
         return supplierPayments.findAllByFarm_UuidAndPurchase_UuidOrderByPaymentDateAscCreatedAtAsc(farmUuid(),purchaseUuid)
                 .stream().map(p->new InventoryDtos.SupplierPaymentResponse(p.getUuid(),p.getPaymentDate(),p.getAmount(),
-                        p.getPaymentMethod(),p.getReferenceNumber(),p.getRecordedBy().getFullName(),p.getCreatedAt())).toList();
+                        p.getPaymentMethod(),p.getReferenceNumber(),p.getRecordedBy().getFullName(),p.getCreatedAt(),
+                        p.getVerificationStatus())).toList();
     }
 
     @Transactional
@@ -501,7 +530,9 @@ public class InventoryService {
     private void recordSupplierPayment(Farm farm,FeedPurchase purchase,LocalDate date,BigDecimal amount,String method,String reference) {
         SupplierPayment payment=new SupplierPayment(); payment.setFarm(farm); payment.setPurchase(purchase);
         payment.setPaymentDate(date); payment.setAmount(money(amount)); payment.setPaymentMethod(method);
-        payment.setReferenceNumber(reference); payment.setRecordedBy(currentUser.get()); supplierPayments.save(payment);
+        payment.setReferenceNumber(reference); payment.setRecordedBy(currentUser.get());
+        payment.setVerificationStatus(PaymentVerificationStatus.PENDING_VERIFICATION);
+        supplierPayments.save(payment);
     }
     private String recordTransaction(Farm farm,InventoryItem item,InventoryTransactionType type,BigDecimal change,
             BigDecimal unitCost,LocalDate date,UUID reference,Animal animal,String reason) {

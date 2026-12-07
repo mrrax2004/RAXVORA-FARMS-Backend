@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface MilkProductionRepository extends JpaRepository<MilkProduction, UUID> {
+    Page<MilkProduction> findAllByFarm_UuidOrderByProductionDateDescCreatedAtDesc(UUID farm, Pageable pageable);
+    Page<MilkProduction> findAllByFarm_UuidAndAnimal_UuidOrderByProductionDateDescCreatedAtDesc(UUID farm, UUID animal, Pageable pageable);
     Page<MilkProduction> findAllByFarm_UuidAndProductionDateBetween(UUID farm, LocalDate from, LocalDate to, Pageable pageable);
     Page<MilkProduction> findAllByFarm_UuidAndAnimal_UuidAndProductionDateBetween(UUID farm, UUID animal, LocalDate from, LocalDate to, Pageable pageable);
     @Query("select coalesce(sum(p.quantity),0) from MilkProduction p where p.farm.uuid=:farm and p.productionDate between :from and :to")

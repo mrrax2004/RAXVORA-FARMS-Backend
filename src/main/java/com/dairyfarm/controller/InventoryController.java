@@ -95,7 +95,7 @@ public class InventoryController {
     public Page<InventoryDtos.ConsumptionResponse> consumptions(
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="4") int size) {
         return inventory.consumptions(from,to,page,size);
     }
     @PatchMapping("/consumptions/{uuid}")
@@ -119,7 +119,7 @@ public class InventoryController {
 
     @GetMapping("/transactions")
     public Page<InventoryDtos.InventoryTransactionResponse> transactions(
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="4") int size) {
         return inventory.transactions(page,size);
     }
     @GetMapping("/reports")

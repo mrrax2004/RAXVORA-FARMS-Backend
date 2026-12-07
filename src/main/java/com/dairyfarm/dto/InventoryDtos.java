@@ -4,6 +4,7 @@ import com.dairyfarm.model.InventoryItemStatus;
 import com.dairyfarm.model.InventoryItemType;
 import com.dairyfarm.model.InventoryTransactionType;
 import com.dairyfarm.model.PaymentMethod;
+import com.dairyfarm.model.PaymentVerificationStatus;
 import com.dairyfarm.model.RationTargetGroup;
 import com.dairyfarm.model.SupplierPaymentStatus;
 import com.dairyfarm.model.SupplierStatus;
@@ -56,7 +57,8 @@ public final class InventoryDtos {
             @Digits(integer=12,fraction=2) BigDecimal amount, @NotNull PaymentMethod paymentMethod,
             @Size(max=120) String referenceNumber) {}
     public record SupplierPaymentResponse(UUID uuid, LocalDate paymentDate, BigDecimal amount,
-            String paymentMethod, String referenceNumber, String recordedBy, Instant createdAt) {}
+            String paymentMethod, String referenceNumber, String recordedBy, Instant createdAt,
+            PaymentVerificationStatus verificationStatus) {}
     public record ConsumptionRequest(@NotNull UUID itemUuid, UUID animalUuid, RationTargetGroup targetGroup,
             @NotNull LocalDate date, @NotNull @Positive @Digits(integer=11,fraction=3) BigDecimal quantity,
             @Size(max=1000) String notes) {}

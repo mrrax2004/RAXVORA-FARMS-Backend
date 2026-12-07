@@ -29,7 +29,7 @@ public class ReproductionController {
     @GetMapping("/heat")
     public Page<PhaseTwoDtos.HeatResponse> listHeat(@RequestParam(required = false) UUID animalUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) { return reproduction.listHeat(animalUuid, search, page, size); }
+            @RequestParam(defaultValue = "4") int size) { return reproduction.listHeat(animalUuid, search, page, size); }
     @GetMapping("/heat/{uuid}")
     public PhaseTwoDtos.HeatResponse getHeat(@PathVariable UUID uuid) { return reproduction.getHeat(uuid); }
     @PutMapping("/heat/{uuid}")
@@ -43,7 +43,7 @@ public class ReproductionController {
     @GetMapping("/breeding")
     public Page<PhaseTwoDtos.BreedingResponse> listBreeding(@RequestParam(required = false) UUID animalUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return reproduction.listBreeding(animalUuid, search, page, size);
     }
     @GetMapping("/breeding/{uuid}")
@@ -59,7 +59,7 @@ public class ReproductionController {
     @GetMapping("/pregnancies")
     public Page<PhaseTwoDtos.PregnancyResponse> listPregnancyExams(@RequestParam(required = false) UUID animalUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return reproduction.listPregnancyExams(animalUuid, search, page, size);
     }
     @GetMapping("/pregnancies/{uuid}")
@@ -79,7 +79,7 @@ public class ReproductionController {
     @GetMapping("/calvings")
     public Page<PhaseTwoDtos.CalvingResponse> listCalvings(@RequestParam(required = false) UUID motherUuid,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return reproduction.listCalvings(motherUuid, search, page, size);
     }
     @GetMapping("/calvings/{uuid}")

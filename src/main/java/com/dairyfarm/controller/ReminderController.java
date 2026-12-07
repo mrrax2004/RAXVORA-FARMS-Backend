@@ -34,7 +34,7 @@ public class ReminderController {
     public Page<PhaseTwoDtos.ReminderResponse> list(@RequestParam(defaultValue = "all") String bucket,
             @RequestParam(required = false) ReminderStatus status, @RequestParam(required = false) ReminderCategory category,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "4") int size) {
         return reminders.list(bucket, status, category, search, page, size);
     }
     @PutMapping("/reminders/{uuid}")
@@ -53,7 +53,7 @@ public class ReminderController {
 
     @GetMapping("/notifications")
     public Page<PhaseTwoDtos.NotificationResponse> notifications(@RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) Boolean unreadOnly) {
+            @RequestParam(defaultValue = "4") int size, @RequestParam(required = false) Boolean unreadOnly) {
         return reminders.notifications(page, size, unreadOnly);
     }
     @GetMapping("/notifications/unread-count")

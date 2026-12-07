@@ -21,7 +21,14 @@ public class DocumentExportService {
     public byte[] buildPdf(String title, String subtitle, List<String> headerLines,
                            List<String[]> tableHeadersAndRows, List<String> footerLines,
                            float[] colWidths) {
-        PdfWriter pdf = new PdfWriter(title, subtitle, headerLines, tableHeadersAndRows, footerLines, colWidths);
+        PdfWriter pdf = new PdfWriter(title, subtitle, headerLines, tableHeadersAndRows, footerLines, colWidths, false);
+        return pdf.render();
+    }
+
+    public byte[] buildCellPdf(String title, String subtitle, List<String> headerLines,
+                               List<String[]> tableHeadersAndRows, List<String> footerLines,
+                               float[] colWidths) {
+        PdfWriter pdf = new PdfWriter(title, subtitle, headerLines, tableHeadersAndRows, footerLines, colWidths, true);
         return pdf.render();
     }
 
@@ -203,8 +210,6 @@ public class DocumentExportService {
 
     /** Minimal, crisp multi-page PDF 1.4 renderer using built-in Type1 Helvetica fonts. */
     private static final class PdfWriter {
-        private static final float PAGE_WIDTH = 595f;
-        private static final float PAGE_HEIGHT = 842f;
         private static final float MARGIN = 36f;
         private final String title;
         private final String subtitle;
@@ -212,26 +217,32 @@ public class DocumentExportService {
         private final List<String[]> rows;
         private final List<String> footerLines;
         private final float[] colWidths;
+        private final boolean cellBased;
+        private final float pageWidth;
+        private final float pageHeight;
 
         PdfWriter(String title, String subtitle, List<String> headerLines,
-                  List<String[]> rows, List<String> footerLines, float[] colWidths) {
+                  List<String[]> rows, List<String> footerLines, float[] colWidths, boolean cellBased) {
             this.title = sanitizeAscii(title);
             this.subtitle = sanitizeAscii(subtitle);
             this.headerLines = headerLines == null ? List.of() : headerLines;
             this.rows = rows == null ? List.of() : rows;
             this.footerLines = footerLines == null ? List.of() : footerLines;
             this.colWidths = colWidths;
+            this.cellBased = cellBased;
+            this.pageWidth = cellBased ? 842f : 595f;
+            this.pageHeight = cellBased ? 595f : 842f;
         }
 
         byte[] render() {
             List<StringBuilder> pages = new ArrayList<>();
             StringBuilder page = new StringBuilder();
             pages.add(page);
-            float y = PAGE_HEIGHT - MARGIN;
+            float y = pageHeight - MARGIN;
 
             // Title banner
             page.append("0.00 0.30 0.17 rg\n");
-            page.append(String.format("%.2f %.2f %.2f %.2f re f\n", MARGIN, y - 42f, PAGE_WIDTH - 2 * MARGIN, 46f));
+            page.append(String.format("%.2f %.2f %.2f %.2f re f\n", MARGIN, y - 42f, pageWidth - 2 * MARGIN, 46f));
             page.append("1 1 1 rg\n");
             drawText(page, "F2", 15f, MARGIN + 12f, y - 18f, title);
             drawText(page, "F1", 9.5f, MARGIN + 12f, y - 34f, subtitle);
@@ -243,7 +254,7 @@ public class DocumentExportService {
                 if (y < MARGIN + 40f) {
                     page = new StringBuilder();
                     pages.add(page);
-                    y = PAGE_HEIGHT - MARGIN;
+                    y = pageHeight - MARGIN;
                 }
                 drawText(page, "F1", 9.5f, MARGIN, y, sanitizeAscii(line));
                 y -= 14f;
@@ -251,20 +262,20 @@ public class DocumentExportService {
             y -= 8f;
 
             // Table rows (row 0 is table header)
-            float totalWidth = PAGE_WIDTH - 2 * MARGIN;
+            float totalWidth = pageWidth - 2 * MARGIN;
             for (int r = 0; r < rows.size(); r++) {
                 boolean isHeader = (r == 0);
-                float rowHeight = isHeader ? 20f : 18f;
+                float rowHeight = rowHeight(isHeader);
                 if (y - rowHeight < MARGIN + 24f) {
                     page = new StringBuilder();
                     pages.add(page);
-                    y = PAGE_HEIGHT - MARGIN;
+                    y = pageHeight - MARGIN;
                     if (!isHeader && !rows.isEmpty()) {
-                        drawRow(page, rows.get(0), true, y, totalWidth);
-                        y -= 20f;
+                        drawRow(page, rows.get(0), true, 0, y, totalWidth);
+                        y -= rowHeight(true);
                     }
                 }
-                drawRow(page, rows.get(r), isHeader, y, totalWidth);
+                drawRow(page, rows.get(r), isHeader, r, y, totalWidth);
                 y -= rowHeight;
             }
 
@@ -273,7 +284,7 @@ public class DocumentExportService {
                 if (y < MARGIN + 18f) {
                     page = new StringBuilder();
                     pages.add(page);
-                    y = PAGE_HEIGHT - MARGIN;
+                    y = pageHeight - MARGIN;
                 }
                 drawText(page, line.startsWith("TOTAL") || line.startsWith("Net") || line.startsWith("Total") ? "F2" : "F1",
                         10f, MARGIN, y, sanitizeAscii(line));
@@ -283,25 +294,46 @@ public class DocumentExportService {
             return assemblePdf(pages);
         }
 
-        private void drawRow(StringBuilder page, String[] cells, boolean isHeader, float topY, float totalWidth) {
-            float height = isHeader ? 20f : 18f;
-            if (isHeader) {
-                page.append("0.90 0.94 0.91 rg\n");
-                page.append(String.format("%.2f %.2f %.2f %.2f re f\n", MARGIN, topY - height + 4f, totalWidth, height));
-                page.append("0 0 0 rg\n");
-            }
-            page.append("0.85 0.88 0.85 RG 0.5 w\n");
-            page.append(String.format("%.2f %.2f m %.2f %.2f l S\n", MARGIN, topY - height + 4f, MARGIN + totalWidth, topY - height + 4f));
-            page.append("0 0 0 rg\n");
+        private float rowHeight(boolean isHeader) {
+            return isHeader ? (cellBased ? 22f : 20f) : (cellBased ? 20f : 18f);
+        }
 
+        private void drawRow(StringBuilder page, String[] cells, boolean isHeader, int rowIndex, float topY,
+                             float totalWidth) {
+            float height = rowHeight(isHeader);
+            float bottomY = topY - height + 4f;
+            if (isHeader) {
+                page.append(cellBased ? "0.00 0.30 0.17 rg\n" : "0.90 0.94 0.91 rg\n");
+                page.append(String.format("%.2f %.2f %.2f %.2f re f\n", MARGIN, bottomY, totalWidth, height));
+            } else if (cellBased && rowIndex % 2 == 0) {
+                page.append("0.96 0.98 0.96 rg\n");
+                page.append(String.format("%.2f %.2f %.2f %.2f re f\n", MARGIN, bottomY, totalWidth, height));
+            }
+
+            page.append(cellBased ? "0.55 0.62 0.56 RG 0.55 w\n" : "0.85 0.88 0.85 RG 0.5 w\n");
+            page.append(String.format("%.2f %.2f m %.2f %.2f l S\n",
+                    MARGIN, bottomY, MARGIN + totalWidth, bottomY));
+            if (cellBased) {
+                page.append(String.format("%.2f %.2f m %.2f %.2f l S\n",
+                        MARGIN, topY + 4f, MARGIN + totalWidth, topY + 4f));
+            }
+
+            page.append(cellBased && isHeader ? "1 1 1 rg\n" : "0 0 0 rg\n");
             float x = MARGIN + 4f;
+            float borderX = MARGIN;
             for (int c = 0; c < cells.length; c++) {
                 float w = (colWidths != null && c < colWidths.length) ? colWidths[c] : (totalWidth / Math.max(1, cells.length));
                 int maxChars = Math.max(6, (int) (w / 4.8f));
                 String text = truncate(sanitizeAscii(cells[c]), maxChars);
-                drawText(page, isHeader ? "F2" : "F1", isHeader ? 8.5f : 8.5f, x, topY - 10f, text);
+                drawText(page, isHeader ? "F2" : "F1", 8.5f, x, topY - 10f, text);
                 x += w;
+                if (cellBased) {
+                    borderX += w;
+                    page.append(String.format("%.2f %.2f m %.2f %.2f l S\n",
+                            borderX, bottomY, borderX, topY + 4f));
+                }
             }
+            page.append("0 0 0 rg\n");
         }
 
         private static void drawText(StringBuilder sb, String font, float size, float x, float y, String text) {
@@ -349,7 +381,7 @@ public class DocumentExportService {
                 byte[] streamBytes = pages.get(i).toString().getBytes(StandardCharsets.US_ASCII);
                 String pageDict = String.format(
                         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>",
-                        PAGE_WIDTH, PAGE_HEIGHT, contentObjId);
+                        pageWidth, pageHeight, contentObjId);
                 objects.add(pageDict.getBytes(StandardCharsets.US_ASCII));
                 String streamHeader = "<< /Length " + streamBytes.length + " >>\nstream\n";
                 byte[] headerBytes = streamHeader.getBytes(StandardCharsets.US_ASCII);
